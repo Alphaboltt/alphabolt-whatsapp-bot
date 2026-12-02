@@ -3,6 +3,8 @@ import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
 import { handleQuizAnswer } from "../features/footballQuiz.js";
 import { handleWordGameAnswer } from "../features/wordGame.js";
+import { handleWhoAmIAnswer } from "../features/whoAmI.js";
+import { handleMostLikelyVote } from "../features/mostLikely.js";
 import getGroupEvent from "./groupEvent.js";
 import getCallEvent from "./callEvents.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -63,6 +65,14 @@ const events = async (sock, startSock, cache) => {
             // Word game answers (groups only, fire-and-forget)
             handleWordGameAnswer(sock, msg).catch((err) =>
               console.error("[wordGame]", err.message)
+            );
+            // Who Am I guesses (groups only, fire-and-forget)
+            handleWhoAmIAnswer(sock, msg).catch((err) =>
+              console.error("[whoAmI]", err.message)
+            );
+            // Most Likely To votes (groups only, fire-and-forget)
+            handleMostLikelyVote(sock, msg).catch((err) =>
+              console.error("[mostLikely]", err.message)
             );
           }
 
