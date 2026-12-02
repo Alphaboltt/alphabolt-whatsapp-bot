@@ -33,6 +33,8 @@ CLAUDE.md
 
 # Alphabolt local runtime files (never publish)
 .admin-password.txt
+# Word game dictionary (3.5MB, public list; re-download per features/wordGame.js header)
+features/wordlist.txt
 *.log
 tmp/
 cache/

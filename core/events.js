@@ -2,6 +2,7 @@ import getConnectionUpdate from "./connectionUpdate.js";
 import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
 import { handleQuizAnswer } from "../features/footballQuiz.js";
+import { handleWordGameAnswer } from "../features/wordGame.js";
 import getGroupEvent from "./groupEvent.js";
 import getCallEvent from "./callEvents.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -58,6 +59,10 @@ const events = async (sock, startSock, cache) => {
             // Football quiz answers (groups only, fire-and-forget)
             handleQuizAnswer(sock, msg).catch((err) =>
               console.error("[footballQuiz]", err.message)
+            );
+            // Word game answers (groups only, fire-and-forget)
+            handleWordGameAnswer(sock, msg).catch((err) =>
+              console.error("[wordGame]", err.message)
             );
           }
 
