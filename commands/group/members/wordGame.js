@@ -17,7 +17,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `How it works:\n` +
       `• Turn by turn, the bot gives you a random letter (A-Z).\n` +
       `• Reply with a word starting with that letter.\n` +
-      `• Starts at 3-letter words. After every full round, +1 letter (4, 5, 6...).\n` +
+      `• Starts at 3-letter words. When the bot sees it is too easy, it raises the length (4, 5, 6...).\n` +
       `• 15 seconds per turn. Run out of time and you're OUT.\n` +
       `• You cannot use a word another player has already used.\n` +
       `• Last player standing wins!\n\n` +
