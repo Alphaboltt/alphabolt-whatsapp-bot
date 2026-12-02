@@ -111,15 +111,15 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     list.length
       ? `
 ╭───「 ${title} 」
-${list.map(line).join("\n")}
+${list.map(line).join("\n\n")}
 ╰
 `
       : "";
   const otherMenus =
     `\n╭───「 📂 OTHER MENUS 」\n` +
-    `│ ➸ *${prefix}menugame*\n` +
-    `│ ➸ *${prefix}menugroup*\n` +
-    `│ ➸ *${prefix}admin*\n` +
+    `│ ➸ *${prefix}menugame*\n\n` +
+    `│ ➸ *${prefix}menugroup*\n\n` +
+    `│ ➸ *${prefix}admin*\n\n` +
     `│ ➸ *${prefix}owner*\n` +
     `╰\n`;
   const footer = `

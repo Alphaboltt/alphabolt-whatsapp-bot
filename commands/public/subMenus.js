@@ -34,7 +34,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       header("👥 *Group Menu*", groupCommands.length) +
       readMore +
       `\n╭───「 👥 GROUP 」\n` +
-      groupCommands.map(line).join("\n") +
+      groupCommands.map(line).join("\n\n") +
       `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
@@ -44,7 +44,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const text =
     header("🎮 *Game Menu*", GAMES.length) +
     `\n╭───「 🎮 GAMES 」\n` +
-    GAMES.map(line).join("\n") +
+    GAMES.map(line).join("\n\n") +
     `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
   return sendMessageWTyping(from, { text }, { quoted: msg });
 };

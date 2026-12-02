@@ -19,7 +19,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     `━━━━━━━━━━━━━━━━━━\n` +
     readMore +
     `\n╭───「 👑 OWNER 」\n` +
-    ownerCommands.map(line).join("\n") +
+    ownerCommands.map(line).join("\n\n") +
     `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
 
   sendMessageWTyping(from, { text });
