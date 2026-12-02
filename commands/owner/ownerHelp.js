@@ -7,7 +7,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { prefix, sendMessageWTyping } = msgInfoObj;
   const { ownerCommands } = await cmdToText();
 
-  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
+  const shortDesc = (desc) => {
+    const first = (desc || "").split(".")[0].trim();
+    return first.length > 70 ? `${first.slice(0, 67)}...` : first;
+  };
+  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}* (${shortDesc(c.desc)})`;
   const text =
     `⚡ *A L P H A B O L T  B O T* ⚡\n` +
     `━━━━━━━━━━━━━━━━━━\n` +

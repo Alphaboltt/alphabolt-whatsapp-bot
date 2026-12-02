@@ -25,7 +25,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
   if (invoked === "menugroup") {
     const { groupCommands } = await cmdToText();
-    const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
+    const shortDesc = (desc) => {
+      const first = (desc || "").split(".")[0].trim();
+      return first.length > 70 ? `${first.slice(0, 67)}...` : first;
+    };
+    const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}* (${shortDesc(c.desc)})`;
     const text =
       header("👥 *Group Menu*", groupCommands.length) +
       readMore +
@@ -36,7 +40,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   }
 
   // Default: games menu
-  const line = ([name, desc]) => `│ ➸ *${prefix}${name}* — ${desc}`;
+  const line = ([name, desc]) => `│ ➸ *${prefix}${name}* (${desc})`;
   const text =
     header("🎮 *Game Menu*", GAMES.length) +
     `\n╭───「 🎮 GAMES 」\n` +

@@ -102,7 +102,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { updateName } = msgInfoObj;
   const userName = updateName || "friend";
 
-  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
+  const shortDesc = (desc) => {
+    const first = (desc || "").split(".")[0].trim();
+    return first.length > 70 ? `${first.slice(0, 67)}...` : first;
+  };
+  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}* (${shortDesc(c.desc)})`;
   const section = (title, list) =>
     list.length
       ? `
@@ -142,10 +146,15 @@ ${list.map(line).join("\n")}
     section("👑 OWNER", ownerCmd) +
     footer;
 
+  const totalDm = directCommands.length + groupCommands.length + adminCmd.length + ownerCmd.length;
   const helpInDm =
-    header(directCommands.length) +
+    header(totalDm) +
     readMore +
+    otherMenus +
     section("💬 DM COMMANDS", directCommands) +
+    section("👥 GROUP (use in groups)", groupCommands) +
+    section("🛡️ ADMIN", adminCmd) +
+    section("👑 OWNER", ownerCmd) +
     footer;
 
   await sendMessageWTyping(from, {
