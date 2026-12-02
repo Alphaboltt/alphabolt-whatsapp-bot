@@ -1,0 +1,41 @@
+node_modules
+dashboard/node_modules
+.claude
+
+# React build output — Koyeb builds this itself via Dockerfile
+public/app/
+backups
+# package-lock.json
+.github/instructions/
+baileys_auth_info
+test.json
+.env
+.idea
+.vscode
+.claude
+all.json
+common.json
+/index.html
+test-index.js
+# assets
+baileys_store_multi.json
+# mongo-DB
+# indexMongodb.js
+# mongodb.js
+.fake
+cookie.json
+# logs
+temp/
+performance-metrics.json
+.github/copilot-instructions.md
+CLAUDE.md
+.claude/settings.local.json
+
+# Alphabolt local runtime files (never publish)
+.admin-password.txt
+*.log
+tmp/
+cache/
+scripts/.google-code
+scripts/consent.log
+*.service
