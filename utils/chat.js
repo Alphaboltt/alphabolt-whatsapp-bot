@@ -14,7 +14,7 @@ const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 const POLLINATIONS_MODEL = "openai";
 const POLLINATIONS_MAX_TOKENS = 400; // anonymous tier rejects larger requests
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_MODEL = "llama-3.3-70b-versatile";
+const GROQ_MODEL = "openai/gpt-oss-120b";
 const NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 const NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 // Normal replies land in 1-5s; the free tier sometimes stalls a request for good, so fail over early.
