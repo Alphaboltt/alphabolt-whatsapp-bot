@@ -1,6 +1,7 @@
 import getConnectionUpdate from "./connectionUpdate.js";
 import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
+import { handleQuizAnswer } from "../features/footballQuiz.js";
 import getGroupEvent from "./groupEvent.js";
 import getCallEvent from "./callEvents.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -53,6 +54,10 @@ const events = async (sock, startSock, cache) => {
           for (const msg of validMessages) {
             handleContactSaverDM(sock, msg).catch((err) =>
               console.error("[contactSaver]", err.message)
+            );
+            // Football quiz answers (groups only, fire-and-forget)
+            handleQuizAnswer(sock, msg).catch((err) =>
+              console.error("[footballQuiz]", err.message)
             );
           }
 
