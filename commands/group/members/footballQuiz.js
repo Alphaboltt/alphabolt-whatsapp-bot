@@ -21,7 +21,8 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `• Last 5: career paths (guess the player)\n\n` +
       `${prefix}quiz top — all-time leaderboard\n` +
       `${prefix}quiz stop — end the current game\n\n` +
-      `Correct answer = 10 pts (+5 speed bonus if under 5 seconds).`;
+      `Correct answer = 10 pts (+5 speed bonus if under 5 seconds).\n` +
+      `Surname only is fine (e.g. "Rooney"), but spell it right — wrong spelling, no points.`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
 

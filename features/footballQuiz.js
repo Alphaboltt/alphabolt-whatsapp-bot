@@ -37,6 +37,21 @@ const normalize = (text) =>
     .trim()
     .replace(/^the /, "");
 
+// Partial answers count (surname only, short club name) but spelling must be right.
+// Numbers must match exactly. No typo tolerance.
+const isCorrectAnswer = (given, answers) => {
+  if (!given) return false;
+  for (const ans of answers) {
+    const a = normalize(ans);
+    if (!a) continue;
+    if (given === a) return true;
+    if (/^[0-9 ]+$/.test(a)) continue; // numeric answers: exact only
+    if (given.length >= 3 && ` ${a} `.includes(` ${given} `)) return true; // e.g. "rooney" for "wayne rooney"
+    if (a.length >= 3 && ` ${given} `.includes(` ${a} `)) return true; // e.g. "it is rooney"
+  }
+  return false;
+};
+
 const shuffle = (arr) => {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -282,7 +297,7 @@ const handleQuizAnswer = async (sock, msg) => {
 
     const item = player.queue[player.qIndex];
     if (!item) return;
-    const correct = item.a.some((ans) => normalize(ans) === norm);
+    const correct = isCorrectAnswer(norm, item.a);
     if (!correct) return; // wrong guesses don't end the turn; the clock does
 
     game.awaiting = false;
