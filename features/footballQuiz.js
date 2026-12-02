@@ -70,13 +70,20 @@ const matchClub = (text) => {
   return null;
 };
 
-const buildQueue = (player) => {
-  const clubBank = player.club && CLUBS[player.club] ? CLUBS[player.club].questions : [];
-  const clubQs = shuffle(clubBank).slice(0, CLUB_Q).map((q) => ({ ...q, cat: "clubq" }));
-  // If the club is unknown or has too few questions, fill with mixed
-  const mixedPool = shuffle(QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse"));
-  const mixedQs = mixedPool.slice(0, MIXED_Q + (CLUB_Q - clubQs.length));
-  const careerQs = shuffle(QUESTIONS.filter((q) => q.cat === "career")).slice(0, CAREER_Q);
+const buildQueue = (player, decks) => {
+  const draw = (deck, pool) => {
+    if (!deck.length) deck.push(...shuffle(pool)); // refill only when fully exhausted
+    return deck.pop();
+  };
+  const clubPool = player.club && CLUBS[player.club] ? CLUBS[player.club].questions : null;
+  if (clubPool && !decks.club[player.club]) decks.club[player.club] = shuffle(clubPool);
+  const clubQs = clubPool
+    ? Array.from({ length: CLUB_Q }, () => ({ ...draw(decks.club[player.club], clubPool), cat: "clubq" }))
+    : [];
+  const mixedPool = QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse");
+  const mixedQs = Array.from({ length: MIXED_Q + (CLUB_Q - clubQs.length) }, () => draw(decks.mixed, mixedPool));
+  const careerPool = QUESTIONS.filter((q) => q.cat === "career");
+  const careerQs = Array.from({ length: CAREER_Q }, () => draw(decks.career, careerPool));
   return [...clubQs, ...mixedQs, ...careerQs];
 };
 
@@ -144,8 +151,14 @@ const askQuestion = (sock, groupJid, game, player) => {
 };
 
 const beginPlay = async (sock, groupJid, game) => {
+  // Shared decks: a question dealt to one player is never dealt to another in this game
+  const decks = {
+    club: {},
+    mixed: shuffle(QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse")),
+    career: shuffle(QUESTIONS.filter((q) => q.cat === "career")),
+  };
   for (const player of game.players) {
-    player.queue = buildQueue(player);
+    player.queue = buildQueue(player, decks);
     player.qIndex = 0;
   }
   const order = game.players.map((p, i) => `${i + 1}. ${p.name}${p.club ? ` (${CLUBS[p.club].label})` : ""}`).join("\n");
