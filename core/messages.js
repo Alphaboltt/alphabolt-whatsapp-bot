@@ -55,6 +55,10 @@ const reactError = (sock, msg) => {
   setTimeout(() => reactTo(sock, msg, ""), REACT_CLEAR_MS);
 };
 
+// Chatbot auto-reply cooldown per chat, so a busy group cannot flood the bot.
+const chatCooldowns = new Map();
+const CHAT_COOLDOWN_MS = 4000;
+
 // Short-lived cache for the globally-disabled command list — avoids a Mongo
 // round trip on every single command (was previously fetched fresh each time).
 let _disabledCache = { list: [], expiresAt: 0 };
@@ -494,25 +498,24 @@ const getCommand = async (sock, msg, cache) => {
     const isGroupAdmin = groupAdmins?.includes(senderJid) || false;
 
     //--------------------------------------------CHAT-BOT-FEATURE------------------------------------------------//
+    // When the chatbot is ON in a group, it replies to normal chat messages on its
+    // own — no trigger word needed. In DM it auto-replies to the owner only.
+    // Prefixed commands are never treated as chat. A short per-chat cooldown
+    // keeps busy groups from flooding the bot.
     const isChatBotOn = groupData ? groupData.isChatBotOn : false;
-    if (isGroup && isChatBotOn && (type == "conversation" || type == "extendedTextMessage")) {
-      let isTaggedBot = false;
-      let tagMessage = null;
-      if (type == "extendedTextMessage") {
-        let tagMessageSenderJID = msg.message?.extendedTextMessage?.contextInfo?.participant;
-        isTaggedBot = tagMessageSenderJID === botNumber[0] || tagMessageSenderJID === botNumber[1];
-        tagMessage = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-      }
-      if (
-        body.split(" ")[0].toLowerCase() == "eva" ||
-        (isTaggedBot &&
-          /[\p{L}\p{N}]/u.test(body) && // skip emoji/punctuation-only replies
-          Object.keys(tagMessage)[0] == "conversation" &&
-          tagMessage?.conversation.startsWith("_*Alphabolt:*_"))
-      ) {
+    const isChatText =
+      (type == "conversation" || type == "extendedTextMessage") &&
+      !isCmd &&
+      /[\p{L}\p{N}]/u.test(body); // skip emoji/punctuation-only messages
+    if (isChatText && ((isGroup && isChatBotOn) || (!isGroup && isOwner))) {
+      const now = Date.now();
+      if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
+        chatCooldowns.set(from, now);
+        // "eva hello" still works; drop the trigger word from the prompt.
+        const chatText = body.replace(/^eva\b[ ,:]*/i, "").trim() || body;
         commandsPublic["eva"](sock, msg, from, args, {
           sendMessageWTyping,
-          command,
+          command: "eva",
           updateName:
             updateName == "" || updateName == null || updateName == undefined
               ? senderData?.username
@@ -522,7 +525,7 @@ const getCommand = async (sock, msg, cache) => {
           groupMetadata,
           groupAdmins,
           isGroup,
-          evv,
+          evv: chatText,
           isOwner,
         });
       }
