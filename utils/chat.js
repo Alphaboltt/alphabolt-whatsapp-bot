@@ -10,6 +10,11 @@ const OLLAMA_URL = "http://127.0.0.1:11434/v1/chat/completions";
 const OLLAMA_MODEL = "wabot";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MODEL = "gemini-2.5-flash-lite";
+const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+const POLLINATIONS_MODEL = "openai";
+const POLLINATIONS_MAX_TOKENS = 400; // anonymous tier rejects larger requests
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODEL = "llama-3.3-70b-versatile";
 const NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 const NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 // Normal replies land in 1-5s; the free tier sometimes stalls a request for good, so fail over early.
@@ -33,7 +38,7 @@ async function complete(
       "Content-Type": "application/json",
       ...(apiKey && { Authorization: `Bearer ${apiKey}` }),
     },
-    body: JSON.stringify({ model, messages, stream: false, max_tokens: maxTokens, ...extra }),
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens, ...extra }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`${model} HTTP ${res.status}`);
@@ -52,6 +57,58 @@ async function askGemini(messages, maxTokens, reason) {
   return text;
 }
 
+const hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+const hasGroqKey = () => Boolean(process.env.GROQ_API_KEY);
+
+async function askGroq(messages, maxTokens, reason) {
+  const key = process.env.GROQ_API_KEY;
+  if (!key) throw new Error("GROQ_API_KEY is not set");
+  const start = Date.now();
+  const text = await complete(GROQ_URL, GROQ_MODEL, messages, maxTokens, key);
+  console.log(`[askLLM] groq/${GROQ_MODEL} (${reason}) ${Date.now() - start}ms`);
+  return text;
+}
+
+// Free, no-key fallback so the chatbot works out of the box. The anonymous tier
+// occasionally returns 429/503, so retry a couple of times before giving up.
+async function askPollinations(messages, maxTokens, reason) {
+  const start = Date.now();
+  const capped = Math.min(maxTokens || POLLINATIONS_MAX_TOKENS, POLLINATIONS_MAX_TOKENS);
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const text = await complete(POLLINATIONS_URL, POLLINATIONS_MODEL, messages, capped);
+      console.log(`[askLLM] pollinations/${POLLINATIONS_MODEL} (${reason}) ${Date.now() - start}ms`);
+      return text;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[askLLM] pollinations attempt ${attempt} failed: ${err.message}`);
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
+// Cloud chain: Groq, then Gemini (each when its key is configured), then the
+// free no-key Pollinations fallback.
+async function askCloud(messages, maxTokens, reason) {
+  if (hasGroqKey()) {
+    try {
+      return await askGroq(messages, maxTokens, reason);
+    } catch (err) {
+      console.warn(`[askLLM] groq failed: ${err.message}`);
+    }
+  }
+  if (hasGeminiKey()) {
+    try {
+      return await askGemini(messages, maxTokens, reason);
+    } catch (err) {
+      console.warn(`[askLLM] gemini failed: ${err.message}`);
+    }
+  }
+  return askPollinations(messages, maxTokens, reason);
+}
+
 // USE_LOCAL_LLM=false (or 0) skips Ollama entirely; unset means enabled.
 const localEnabled = () => !/^(false|0)$/i.test(process.env.USE_LOCAL_LLM?.trim() ?? "");
 
@@ -67,9 +124,9 @@ export async function askLLM(messages, { maxTokens } = {}) {
     (n, m) => (m.role === "system" ? n : n + (m.content?.length ?? 0)),
     0,
   );
-  if (!localEnabled()) return askGemini(messages, maxTokens, "USE_LOCAL_LLM=false");
+  if (!localEnabled()) return askCloud(messages, maxTokens, "USE_LOCAL_LLM=false");
   if (chars > MAX_LOCAL_CHARS) {
-    return askGemini(messages, maxTokens, `prompt ${chars} chars > ${MAX_LOCAL_CHARS}`);
+    return askCloud(messages, maxTokens, `prompt ${chars} chars > ${MAX_LOCAL_CHARS}`);
   }
 
   const start = Date.now();
@@ -79,7 +136,7 @@ export async function askLLM(messages, { maxTokens } = {}) {
     return text;
   } catch (err) {
     console.warn(`[askLLM] ollama failed after ${Date.now() - start}ms: ${err.message}`);
-    return askGemini(messages, maxTokens, "fallback");
+    return askCloud(messages, maxTokens, "fallback");
   }
 }
 
@@ -121,5 +178,5 @@ export async function askHeavy(messages, { maxTokens = 512, timeoutMs = NVIDIA_T
       }
     } else reason = `nvidia over ${NVIDIA_RPM} rpm`;
   }
-  return askGemini(messages, maxTokens, reason);
+  return askCloud(messages, maxTokens, reason);
 }
