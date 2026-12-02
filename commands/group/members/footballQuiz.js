@@ -1,8 +1,6 @@
 import { startQuiz, stopQuiz, isQuizActive, getQuizStarter } from "../../../features/footballQuiz.js";
 import { getQuizTop } from "../../../db/quizScores.js";
 
-const CATEGORIES = ["career", "trivia", "club", "truefalse"];
-
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isGroupAdmin, isOwner, prefix, updateName } = msgInfoObj;
 
@@ -15,14 +13,15 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   if (sub === "help") {
     const text =
       `⚽ *Football Quiz*\n━━━━━━━━━━━━━━━━\n` +
-      `${prefix}quiz — start a mixed game (10 questions)\n` +
-      `${prefix}quiz career — guess the player from career paths\n` +
-      `${prefix}quiz trivia — general football trivia\n` +
-      `${prefix}quiz club — guess the club/team\n` +
-      `${prefix}quiz truefalse — true or false\n` +
+      `${prefix}quiz — start a game. Interested players type *join* (30 seconds to enter).\n` +
+      `Then everyone picks the club they support.\n` +
+      `20 questions each, turn by turn, 10 seconds per question:\n` +
+      `• First 5: about your club\n` +
+      `• Next 10: mixed football questions\n` +
+      `• Last 5: career paths (guess the player)\n\n` +
       `${prefix}quiz top — all-time leaderboard\n` +
       `${prefix}quiz stop — end the current game\n\n` +
-      `First correct answer each round wins 10 pts (+5 speed bonus). Just type the answer in the group.`;
+      `Correct answer = 10 pts (+5 speed bonus if under 5 seconds).`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
 
@@ -55,14 +54,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   }
 
   // Start a game
-  const category = CATEGORIES.includes(sub) ? sub : "mixed";
   if (isQuizActive(from)) {
-    return sendMessageWTyping(from, { text: `⚽ A quiz is already running! Answer the questions, or use ${prefix}quiz stop to end it.` }, { quoted: msg });
+    return sendMessageWTyping(from, { text: `⚽ A quiz is already running! Type *join* if entries are still open, or use ${prefix}quiz stop to end it.` }, { quoted: msg });
   }
 
   const res = await startQuiz(sock, from, {
-    category,
-    count: 10,
     startedBy: senderJid,
     startedByName: updateName,
   });
@@ -73,7 +69,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["quiz", "footballquiz", "trivia"],
-  desc: "Football quiz game for the group: trivia, career paths, guess the club, true or false.",
-  usage: "quiz [career|trivia|club|truefalse|top|stop|help]",
+  desc: "Football quiz game for the group: join, pick your club, 20 questions each turn by turn.",
+  usage: "quiz [top|stop|help]",
   handler,
 });

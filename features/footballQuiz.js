@@ -1,19 +1,27 @@
 import QUESTIONS from "./quizQuestions.js";
+import CLUBS from "./clubQuestions.js";
 import { addQuizPoints } from "../db/quizScores.js";
 import { wasSentByBot } from "../core/socket.js";
 
 const PREFIX = process.env.PREFIX || "-";
-const QUESTION_TIME_MS = 30_000;
-const SPEED_BONUS_MS = 10_000;
+const JOIN_TIME_MS = 30_000;
+const CLUB_TIME_MS = 20_000;
+const QUESTION_TIME_MS = 10_000;
+const SPEED_BONUS_MS = 5_000;
 const BASE_POINTS = 10;
 const SPEED_BONUS = 5;
-const NEXT_DELAY_MS = 3_000;
+const NEXT_DELAY_MS = 2_500;
+const CLUB_Q = 5;
+const MIXED_Q = 10;
+const CAREER_Q = 5;
+const TOTAL_Q = CLUB_Q + MIXED_Q + CAREER_Q;
 
 const CATEGORY_LABELS = {
   career: "Career Path",
   trivia: "Football Trivia",
   club: "Guess the Club",
   truefalse: "True or False",
+  clubq: "Your Club",
 };
 
 // groupJid -> game state
@@ -54,23 +62,41 @@ const send = (sock, groupJid, text, mentions = []) =>
     console.error("[footballQuiz send]", e.message),
   );
 
+const matchClub = (text) => {
+  const t = normalize(text);
+  for (const [key, club] of Object.entries(CLUBS)) {
+    if (club.aliases.some((al) => normalize(al) === t)) return key;
+  }
+  return null;
+};
+
+const buildQueue = (player) => {
+  const clubBank = player.club && CLUBS[player.club] ? CLUBS[player.club].questions : [];
+  const clubQs = shuffle(clubBank).slice(0, CLUB_Q).map((q) => ({ ...q, cat: "clubq" }));
+  // If the club is unknown or has too few questions, fill with mixed
+  const mixedPool = shuffle(QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse"));
+  const mixedQs = mixedPool.slice(0, MIXED_Q + (CLUB_Q - clubQs.length));
+  const careerQs = shuffle(QUESTIONS.filter((q) => q.cat === "career")).slice(0, CAREER_Q);
+  return [...clubQs, ...mixedQs, ...careerQs];
+};
+
 const standingsText = (game) => {
-  const rows = [...game.scores.values()].sort((a, b) => b.points - a.points);
-  if (!rows.length) return "No points scored yet.";
+  const rows = [...game.players].sort((a, b) => b.points - a.points);
+  if (!rows.length || rows.every((r) => r.points === 0)) return "No points scored yet.";
   const medals = ["🥇", "🥈", "🥉"];
   return rows
-    .slice(0, 10)
     .map((r, i) => `${medals[i] || `${i + 1}.`} ${r.name} — ${r.points} pts (${r.correct} correct)`)
     .join("\n");
 };
 
 const endGame = async (sock, groupJid, game, stoppedEarly = false) => {
   activeGames.delete(groupJid);
-  const rows = [...game.scores.values()].sort((a, b) => b.points - a.points);
+  if (game.timer) clearTimeout(game.timer);
+  const rows = [...game.players].sort((a, b) => b.points - a.points);
   const winner = rows[0];
   const title = stoppedEarly ? "🛑 *Quiz stopped!*" : "🏁 *Quiz finished!*";
   let text = `${title}\n━━━━━━━━━━━━━━━━\n${standingsText(game)}`;
-  if (winner) {
+  if (winner && winner.points > 0) {
     text += `\n\n🏆 Winner: @${winner.jid.split("@")[0]} (${winner.name})`;
     text += `\n\nType ${PREFIX}quiz top for the all-time leaderboard.`;
     await send(sock, groupJid, text, [winner.jid]);
@@ -79,67 +105,106 @@ const endGame = async (sock, groupJid, game, stoppedEarly = false) => {
   }
 };
 
-const nextQuestion = (sock, groupJid, game) => {
-  game.index += 1;
-  if (game.index >= game.questions.length) {
-    endGame(sock, groupJid, game).catch((e) => console.error("[footballQuiz end]", e.message));
-    return;
+const nextTurn = (sock, groupJid, game) => {
+  // Find the next player who still has questions left
+  for (let i = 0; i < game.players.length; i++) {
+    game.turn = (game.turn + 1) % game.players.length;
+    const player = game.players[game.turn];
+    if (player.qIndex < player.queue.length) {
+      askQuestion(sock, groupJid, game, player);
+      return;
+    }
   }
-  askQuestion(sock, groupJid, game);
+  endGame(sock, groupJid, game).catch((e) => console.error("[footballQuiz end]", e.message));
 };
 
-const askQuestion = (sock, groupJid, game) => {
-  const item = game.questions[game.index];
+const askQuestion = (sock, groupJid, game, player) => {
+  const item = player.queue[player.qIndex];
+  game.phase = "playing";
   game.awaiting = true;
+  game.currentPlayer = player;
   game.questionStartAt = Date.now();
   const label = CATEGORY_LABELS[item.cat] || "Football Quiz";
   const text =
-    `⚽ *Question ${game.index + 1}/${game.questions.length}* — ${label}\n` +
+    `🎯 @${player.jid.split("@")[0]} (${player.name}), your turn!\n` +
+    `⚽ *Question ${player.qIndex + 1}/${TOTAL_Q}* — ${label}\n` +
     `━━━━━━━━━━━━━━━━\n${item.q}\n\n` +
-    `⏱ ${QUESTION_TIME_MS / 1000} seconds! First correct answer wins ${BASE_POINTS} pts (+${SPEED_BONUS} speed bonus under ${SPEED_BONUS_MS / 1000}s). Just type the answer.`;
-  send(sock, groupJid, text);
+    `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s).`;
+  send(sock, groupJid, text, [player.jid]);
 
   game.timer = setTimeout(() => {
-    if (!game.awaiting) return;
+    if (!game.awaiting || game.currentPlayer !== player) return;
     game.awaiting = false;
-    send(sock, groupJid, `⏰ *Time up!* The answer was: *${item.a[0]}*`);
+    player.qIndex += 1;
+    send(sock, groupJid, `⏰ *Time up, ${player.name}!* The answer was: *${item.a[0]}*`);
     setTimeout(() => {
-      if (activeGames.get(groupJid) === game) nextQuestion(sock, groupJid, game);
+      if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
     }, NEXT_DELAY_MS);
   }, QUESTION_TIME_MS);
 };
 
-const startQuiz = async (sock, groupJid, { category = "mixed", count = 10, startedBy, startedByName } = {}) => {
-  if (activeGames.has(groupJid)) return { ok: false, reason: "already-running" };
-
-  const pool = category === "mixed" ? QUESTIONS : QUESTIONS.filter((q) => q.cat === category);
-  if (!pool.length) return { ok: false, reason: "no-questions" };
-
-  const questions = shuffle(pool).slice(0, Math.min(count, pool.length));
-  const game = {
-    questions,
-    index: -1,
-    scores: new Map(),
-    timer: null,
-    awaiting: false,
-    questionStartAt: 0,
-    startedBy,
-    category,
-  };
-  activeGames.set(groupJid, game);
-
-  const label = category === "mixed" ? "Mixed" : CATEGORY_LABELS[category] || category;
+const beginPlay = async (sock, groupJid, game) => {
+  for (const player of game.players) {
+    player.queue = buildQueue(player);
+    player.qIndex = 0;
+  }
+  const order = game.players.map((p, i) => `${i + 1}. ${p.name}${p.club ? ` (${CLUBS[p.club].label})` : ""}`).join("\n");
   await send(
     sock,
     groupJid,
-    `🏆 *Football Quiz started!* (${label})\n` +
-      `${questions.length} questions. First correct answer each round wins the points.\n` +
-      `Type ${PREFIX}quiz stop to end the game. Good luck! ⚽`,
+    `🏆 *Game on!* ${game.players.length} player(s), ${TOTAL_Q} questions each, turn by turn.\n` +
+      `First ${CLUB_Q} about your club, next ${MIXED_Q} mixed, last ${CAREER_Q} career paths.\n` +
+      `━━━━━━━━━━━━━━━━\n*Turn order:*\n${order}`,
+  );
+  game.turn = -1;
+  setTimeout(() => {
+    if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
+  }, NEXT_DELAY_MS);
+};
+
+const startQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) => {
+  if (activeGames.has(groupJid)) return { ok: false, reason: "already-running" };
+
+  const game = {
+    phase: "joining",
+    players: [],
+    turn: -1,
+    timer: null,
+    awaiting: false,
+    currentPlayer: null,
+    questionStartAt: 0,
+    startedBy,
+  };
+  activeGames.set(groupJid, game);
+
+  await send(
+    sock,
+    groupJid,
+    `⚽ *Football Quiz!*\n` +
+      `Who is interested? Type *join* in the next ${JOIN_TIME_MS / 1000} seconds to enter the game.\n` +
+      `${TOTAL_Q} questions each, turn by turn. First to join plays first!`,
   );
 
-  setTimeout(() => {
-    if (activeGames.get(groupJid) === game) nextQuestion(sock, groupJid, game);
-  }, NEXT_DELAY_MS);
+  game.timer = setTimeout(async () => {
+    if (activeGames.get(groupJid) !== game) return;
+    if (!game.players.length) {
+      activeGames.delete(groupJid);
+      await send(sock, groupJid, "😴 Nobody joined. Quiz cancelled. Type " + PREFIX + "quiz to try again.");
+      return;
+    }
+    game.phase = "clubs";
+    const names = game.players.map((p) => p.name).join(", ");
+    await send(
+      sock,
+      groupJid,
+      `✅ *Players locked in:* ${names}\n\n` +
+        `Now, which club do you support? Reply with your club name in the next ${CLUB_TIME_MS / 1000} seconds ` +
+        `(e.g. Arsenal, Chelsea, Man United, Liverpool, Man City, Real Madrid, Barcelona, Spurs, Newcastle).`,
+    );
+    game.timer = setTimeout(() => {
+      if (activeGames.get(groupJid) === game) beginPlay(sock, groupJid, game);
+    }, CLUB_TIME_MS);
+  }, JOIN_TIME_MS);
 
   return { ok: true };
 };
@@ -162,34 +227,60 @@ const handleQuizAnswer = async (sock, msg) => {
     const groupJid = msg.key?.remoteJid;
     if (!groupJid || !groupJid.endsWith("@g.us")) return;
     const game = activeGames.get(groupJid);
-    if (!game || !game.awaiting) return;
+    if (!game) return;
     if (wasSentByBot(msg.key)) return;
 
     const text = extractText(msg).trim();
     if (!text || text.startsWith(PREFIX)) return;
 
-    const item = game.questions[game.index];
+    const senderJid = msg.key.participant || msg.key.remoteJid;
+    const name = msg.pushName || senderJid.split("@")[0];
+    const norm = normalize(text);
+
+    // JOIN phase
+    if (game.phase === "joining") {
+      if (norm !== "join") return;
+      if (game.players.some((p) => p.jid === senderJid)) return;
+      game.players.push({ jid: senderJid, name, club: null, queue: [], qIndex: 0, points: 0, correct: 0 });
+      await send(sock, groupJid, `✅ ${name} joined! (${game.players.length} player${game.players.length === 1 ? "" : "s"} in)`);
+      return;
+    }
+
+    // CLUB phase
+    if (game.phase === "clubs") {
+      const player = game.players.find((p) => p.jid === senderJid);
+      if (!player || player.club) return;
+      const clubKey = matchClub(text);
+      if (!clubKey) return;
+      player.club = clubKey;
+      await send(sock, groupJid, `👕 ${name} supports *${CLUBS[clubKey].label}*. Locked in!`);
+      // Start early once everyone has picked a club
+      if (game.players.every((p) => p.club)) {
+        if (game.timer) clearTimeout(game.timer);
+        beginPlay(sock, groupJid, game);
+      }
+      return;
+    }
+
+    // PLAYING phase: only the current player's answers count
+    if (game.phase !== "playing" || !game.awaiting) return;
+    const player = game.currentPlayer;
+    if (!player || senderJid !== player.jid) return;
+
+    const item = player.queue[player.qIndex];
     if (!item) return;
+    const correct = item.a.some((ans) => normalize(ans) === norm);
+    if (!correct) return; // wrong guesses don't end the turn; the clock does
 
-    const guess = normalize(text);
-    const correct = item.a.some((ans) => normalize(ans) === guess);
-    if (!correct) return;
-
-    // First correct answer wins the round
     game.awaiting = false;
     if (game.timer) clearTimeout(game.timer);
 
-    const senderJid = msg.key.participant || msg.key.remoteJid;
-    const name = msg.pushName || senderJid.split("@")[0];
     const elapsed = Date.now() - game.questionStartAt;
     const bonus = elapsed <= SPEED_BONUS_MS ? SPEED_BONUS : 0;
     const points = BASE_POINTS + bonus;
-
-    const entry = game.scores.get(senderJid) || { jid: senderJid, name, points: 0, correct: 0 };
-    entry.points += points;
-    entry.correct += 1;
-    entry.name = name;
-    game.scores.set(senderJid, entry);
+    player.points += points;
+    player.correct += 1;
+    player.qIndex += 1;
 
     addQuizPoints(groupJid, senderJid, name, points).catch(() => {});
 
@@ -197,15 +288,14 @@ const handleQuizAnswer = async (sock, msg) => {
     await send(
       sock,
       groupJid,
-      `✅ *Correct!* @${senderJid.split("@")[0]} (${name}) got it: *${item.a[0]}*\n+${points} pts${bonusLine} • Total this game: ${entry.points} pts`,
-      [senderJid],
+      `✅ *Correct, ${name}!* Answer: *${item.a[0]}*\n+${points} pts${bonusLine} • Your total: ${player.points} pts`,
     );
 
     setTimeout(() => {
-      if (activeGames.get(groupJid) === game) nextQuestion(sock, groupJid, game);
+      if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
     }, NEXT_DELAY_MS);
   } catch (err) {
-    console.error("[footballQuiz answer]", err.message);
+    console.error("[footballQuiz]", err.message);
   }
 };
 
