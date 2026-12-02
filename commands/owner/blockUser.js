@@ -1,9 +1,10 @@
 import dotenv from "dotenv";
 dotenv.config();
-const myNumber = [
-  process.env.MY_NUMBER.split(",")[0] + "@s.whatsapp.net",
-  process.env.MY_NUMBER.split(",")[1] + "@lid",
-];
+const myNumber = (process.env.MY_NUMBER || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .flatMap((n) => [n + "@s.whatsapp.net", n + "@lid"]);
 import { member } from "../../db/members.js";
 import { extractPhoneNumber } from "../../utils/lid.js";
 import { isPrivileged } from "../../utils/roles.js";

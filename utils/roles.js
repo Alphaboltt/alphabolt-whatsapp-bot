@@ -6,10 +6,8 @@ export const moderatorNumbers = (process.env.MODERATORS?.split(",") ?? [])
   .map((n) => n.replace(/\D/g, ""))
   .filter(Boolean);
 
-const [ownerPN, ownerLID] = (process.env.MY_NUMBER ?? "").split(",").map((n) => n.trim());
-const ownerJids = [ownerPN && `${ownerPN}@s.whatsapp.net`, ownerLID && `${ownerLID}@lid`].filter(
-  Boolean,
-);
+const ownerNumbers = (process.env.MY_NUMBER ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+const ownerJids = ownerNumbers.flatMap((n) => [`${n}@s.whatsapp.net`, `${n}@lid`]);
 
 export const isOwnerJid = (jid) => !!jid && ownerJids.includes(jid);
 
