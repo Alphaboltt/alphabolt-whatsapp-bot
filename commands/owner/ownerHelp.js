@@ -7,19 +7,16 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { prefix, sendMessageWTyping } = msgInfoObj;
   const { ownerCommands } = await cmdToText();
 
-  const line = (c) =>
-    `▸ *${prefix}${c.cmd[0]}*${
-      c.cmd.length > 1
-        ? ` _(${c.cmd
-            .slice(1)
-            .map((a) => prefix + a)
-            .join(", ")})_`
-        : ""
-    }\n   ${c.desc}`;
+  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
   const text =
-    `👑 *Owner Commands*\n${readMore}\n` +
-    ownerCommands.map(line).join("\n\n") +
-    `\n\n💡 _${prefix}help <command> for usage_\n♥ Alphabolt`;
+    `⚡ *A L P H A B O L T  B O T* ⚡\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `👑 *Owner Commands* (${ownerCommands.length})\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    readMore +
+    `\n╭───「 👑 OWNER 」\n` +
+    ownerCommands.map(line).join("\n") +
+    `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
 
   sendMessageWTyping(from, { text });
 };

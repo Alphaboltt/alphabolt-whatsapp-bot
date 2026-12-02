@@ -73,11 +73,12 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         );
       }
       const text =
-        `🔎 *Try:*\n\n` +
+        `🔎 *Try these:*\n` +
+        `━━━━━━━━━━━━━━━━━━\n` +
         picks
           .map(
             ({ cmd, tip }) =>
-              `▸ *${prefix}${cmd.cmd[0]}*${tip ? `\n   ${tip}` : ""}\n   \`${prefix}${cmd.usage}\``,
+              `➸ *${prefix}${cmd.cmd[0]}*${tip ? `\n   ${tip}` : ""}\n   Usage: \`${prefix}${cmd.usage}\``,
           )
           .join("\n\n");
       return sendMessageWTyping(from, { text }, { quoted: msg });
@@ -87,39 +88,54 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       .map((c) => `${prefix}${c}`)
       .join("  |  ");
     const text =
-      `📖 *${prefix}${found.cmd[0]}*\n\n` +
-      `*Description:* ${found.desc}\n` +
-      `*Usage:* \`${prefix}${found.usage}\`` +
-      (aliases ? `\n*Aliases:* ${aliases}` : "");
+      `╭─❖ *📖 ${prefix}${found.cmd[0]}*\n` +
+      `│ *Description:* ${found.desc}\n` +
+      `│ *Usage:* \`${prefix}${found.usage}\`` +
+      (aliases ? `\n│ *Aliases:* ${aliases}` : "") +
+      `\n╰─❖`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
 
   const adminCmd = adminCommands.filter((cmd) => cmd.cmd.includes("admin"));
   const ownerCmd = ownerCommands.filter((cmd) => cmd.cmd.includes("owner"));
 
-  const line = (c) => `▸ *${prefix}${c.cmd[0]}*${
-    c.cmd.length > 1
-      ? ` _(${c.cmd
-          .slice(1)
-          .map((a) => prefix + a)
-          .join(", ")})_`
-      : ""
-  }
-   ${c.desc}`;
+  const { updateName } = msgInfoObj;
+  const userName = updateName || "friend";
+
+  const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
   const section = (title, list) =>
     list.length
       ? `
-*━━ ${title} ━━*
-${list.map(line).join("\n\n")}
+╭───「 ${title} 」
+${list.map(line).join("\n")}
+╰
 `
       : "";
+  const otherMenus =
+    `\n╭───「 📂 OTHER MENUS 」\n` +
+    `│ ➸ *${prefix}menugame*\n` +
+    `│ ➸ *${prefix}menugroup*\n` +
+    `│ ➸ *${prefix}admin*\n` +
+    `│ ➸ *${prefix}owner*\n` +
+    `╰\n`;
   const footer = `
-💡 _${prefix}help <command> for usage_
-♥ Alphabolt`;
+💡 *${prefix}help <command>* for details
+❤️ Support: buymeamalt.com/@alphabolt
+⚡ *Alphabolt Bot*`;
+
+  const totalGroup = publicCommands.length + groupCommands.length + adminCmd.length + ownerCmd.length;
+  const header = (total) =>
+    `⚡ *A L P H A B O L T  B O T* ⚡\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `👋 Hello, *${userName}*!\n` +
+    `🔧 Prefix: *${prefix}*\n` +
+    `📦 Total commands: *${total}*\n` +
+    `━━━━━━━━━━━━━━━━━━\n`;
 
   const help =
-    `🤖 *Eʋα Bσƚ — Menu*
-${readMore}` +
+    header(totalGroup) +
+    readMore +
+    otherMenus +
     section("🌐 PUBLIC", publicCommands) +
     section("👥 GROUP", groupCommands) +
     section("🛡️ ADMIN", adminCmd) +
@@ -127,8 +143,8 @@ ${readMore}` +
     footer;
 
   const helpInDm =
-    `🤖 *Eʋα Bσƚ — DM Menu*
-` +
+    header(directCommands.length) +
+    readMore +
     section("💬 DM COMMANDS", directCommands) +
     footer;
 

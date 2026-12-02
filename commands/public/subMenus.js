@@ -1,0 +1,53 @@
+import { cmdToText } from "../../utils/commandLoader.js";
+
+const more = String.fromCharCode(8206);
+const readMore = more.repeat(4001);
+
+const GAMES = [
+  ["quiz", "Football quiz: join, pick your club, 20 questions each"],
+  ["wordgame", "Word game: random letter, growing length, last one standing"],
+  ["whoami", "Guess the footballer or famous person from clues"],
+  ["mostlikely", "Most Likely To: tag who fits, bot announces the winner"],
+  ["love", "Love calculator for two people"],
+];
+
+const handler = async (sock, msg, from, args, msgInfoObj) => {
+  const { prefix, sendMessageWTyping, updateName } = msgInfoObj;
+  const userName = updateName || "friend";
+  const invoked = (msgInfoObj.command || "").toLowerCase();
+
+  const header = (title, total) =>
+    `⚡ *A L P H A B O L T  B O T* ⚡\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `👋 Hello, *${userName}*!\n` +
+    `${title} (${total})\n` +
+    `━━━━━━━━━━━━━━━━━━\n`;
+
+  if (invoked === "menugroup") {
+    const { groupCommands } = await cmdToText();
+    const line = (c) => `│ ➸ *${prefix}${c.cmd[0]}*`;
+    const text =
+      header("👥 *Group Menu*", groupCommands.length) +
+      readMore +
+      `\n╭───「 👥 GROUP 」\n` +
+      groupCommands.map(line).join("\n") +
+      `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
+    return sendMessageWTyping(from, { text }, { quoted: msg });
+  }
+
+  // Default: games menu
+  const line = ([name, desc]) => `│ ➸ *${prefix}${name}* — ${desc}`;
+  const text =
+    header("🎮 *Game Menu*", GAMES.length) +
+    `\n╭───「 🎮 GAMES 」\n` +
+    GAMES.map(line).join("\n") +
+    `\n╰\n\n💡 *${prefix}help <command>* for details\n⚡ *Alphabolt Bot*`;
+  return sendMessageWTyping(from, { text }, { quoted: msg });
+};
+
+export default () => ({
+  cmd: ["menugame", "menugroup"],
+  desc: "Show the games menu or the group commands menu.",
+  usage: "menugame | menugroup",
+  handler,
+});
