@@ -33,6 +33,28 @@ import groupMetaStore from "../cache/groupMetaStore.js";
 import { saveChatMessage } from "../utils/chatLogger.js";
 import { getRankUp } from "../utils/ranks.js";
 
+// Command status reactions: ⏳ while a command runs, ✅ when it finishes,
+// ❌ on error; the reaction is removed a few seconds later.
+const REACT_LOADING = "⏳";
+const REACT_DONE = "✅";
+const REACT_ERROR = "❌";
+const REACT_CLEAR_MS = 3000;
+
+const reactTo = (sock, msg, emoji) => {
+  if (!sock?.user || !msg?.key?.remoteJid || !msg?.key?.id) return;
+  sock
+    .sendMessage(msg.key.remoteJid, { react: { text: emoji, key: msg.key } })
+    .catch(() => {});
+};
+const reactDone = (sock, msg) => {
+  reactTo(sock, msg, REACT_DONE);
+  setTimeout(() => reactTo(sock, msg, ""), REACT_CLEAR_MS);
+};
+const reactError = (sock, msg) => {
+  reactTo(sock, msg, REACT_ERROR);
+  setTimeout(() => reactTo(sock, msg, ""), REACT_CLEAR_MS);
+};
+
 // Short-lived cache for the globally-disabled command list — avoids a Mongo
 // round trip on every single command (was previously fetched fresh each time).
 let _disabledCache = { list: [], expiresAt: 0 };
@@ -503,16 +525,6 @@ const getCommand = async (sock, msg, cache) => {
           evv,
           isOwner,
         });
-        notifyOwner(
-          sock,
-          `🤖 <b>Command Used</b>\n` +
-            `━━━━━━━━━━━━━━\n` +
-            `📌 <b>Command:</b> <code>chat</code>\n` +
-            `👤 <b>User:</b> ${escapeHtml(msg.pushName)}\n` +
-            `📱 <b>ID:</b> <code>${escapeHtml(senderJid)}</code>\n` +
-            `💬 <b>In:</b> ${escapeHtml(groupMetadata.subject)}`,
-          msg,
-        );
       }
     }
     //---------------------------------------------------NO-CMD----------------------------------------------------//
@@ -567,17 +579,6 @@ const getCommand = async (sock, msg, cache) => {
       "[IN]",
       isGroup ? groupMetadata.subject : "Directs",
     );
-    if (isKnown)
-      notifyOwner(
-        sock,
-        `🤖 <b>Command Used</b>\n` +
-          `━━━━━━━━━━━━━━\n` +
-          `📌 <b>Command:</b> <code>${escapeHtml(command)}</code>\n` +
-          `👤 <b>User:</b> ${escapeHtml(msg.pushName)}\n` +
-          `📱 <b>ID:</b> <code>${escapeHtml(displayFrom)}</code>\n` +
-          `💬 <b>In:</b> ${escapeHtml(isGroup ? groupMetadata.subject : "Direct Message")}`,
-        msg,
-      );
     if (command != "") {
       const globallyDisabled = await getDisabledGlobally();
       if (globallyDisabled.includes(command)) {
@@ -630,11 +631,13 @@ const getCommand = async (sock, msg, cache) => {
         group: isGroup ? groupMetadata?.subject || "Group" : "DM",
       });
     }
+    reactTo(sock, msg, REACT_LOADING);
     if (commandsPublic[command]) {
       const t0 = Date.now();
       const result = await commandsPublic[command](sock, msg, from, args, msgInfoObj);
       const t1 = Date.now();
       console.log(`[PROFILE] Command '${command}' (public) took ${t1 - t0}ms`);
+      reactDone(sock, msg);
       return result;
     } else if (commandsMembers[command]) {
       const t0 = Date.now();
@@ -650,6 +653,7 @@ const getCommand = async (sock, msg, cache) => {
       }
       const t1 = Date.now();
       console.log(`[PROFILE] Command '${command}' (members) took ${t1 - t0}ms`);
+      reactDone(sock, msg);
       return result;
     } else if (commandsAdmins[command]) {
       const t0 = Date.now();
@@ -675,6 +679,7 @@ const getCommand = async (sock, msg, cache) => {
       }
       const t1 = Date.now();
       console.log(`[PROFILE] Command '${command}' (admins) took ${t1 - t0}ms`);
+      reactDone(sock, msg);
       return result;
     } else if (commandsOwners[command]) {
       const t0 = Date.now();
@@ -690,6 +695,7 @@ const getCommand = async (sock, msg, cache) => {
       }
       const t1 = Date.now();
       console.log(`[PROFILE] Command '${command}' (owners) took ${t1 - t0}ms`);
+      reactDone(sock, msg);
       return result;
     } else {
       const allCmds = [
@@ -730,6 +736,7 @@ const getCommand = async (sock, msg, cache) => {
       return; // not a command and not a close typo: ignore
     }
   } catch (error) {
+    reactError(sock, msg);
     console.error("❌ Error processing message:", error.message);
     console.error("📍 Error stack:", error.stack);
     console.error(
