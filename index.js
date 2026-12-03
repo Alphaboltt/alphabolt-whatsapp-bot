@@ -14,6 +14,7 @@ import axios from "axios";
 import http from "http";
 import https from "https";
 import { HttpsProxyAgent } from "https-proxy-agent";
+import { noteDecryptFailure } from "./features/sessionHeal.js";
 
 // Route axios + Node https through the egress proxy when one is configured.
 // Without this, axios and https-based libraries bypass the proxy and time out
@@ -62,6 +63,14 @@ console.warn = (...a) => {
 console.error = (...a) => {
   _error(...a);
   pushLog("error", ...a);
+  // Corrupted Signal session keys surface as repeated "Bad MAC" /
+  // "Failed to decrypt" errors; count them for the self-heal watcher.
+  const s = String(a[0]);
+  if (s.includes("Bad MAC") || s.includes("Failed to decrypt")) {
+    try {
+      noteDecryptFailure();
+    } catch {}
+  }
 };
 
 import cors from "cors";
