@@ -127,9 +127,10 @@ pm2 save && pm2 startup
 ### Pairing your number (all platforms)
 
 1. Open your deployed app URL and log in to the dashboard with your `ADMIN_PASSWORD`.
-2. Enter your WhatsApp number (country code + digits) in the pairing section. A pairing code appears.
-3. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
-4. Done. The session is stored in MongoDB, so you pair once. Send `-help` to test.
+2. Pair your number, either way:
+   - **QR code:** open the QR page on the dashboard and scan it with WhatsApp (**Settings → Linked Devices → Link a Device**).
+   - **Number code:** enter your WhatsApp number (country code + digits) in the pairing section. A code appears. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
+3. Done. The session is stored in MongoDB, so you pair once. Send `-help` to test.
 
 ### Environment variables
 
