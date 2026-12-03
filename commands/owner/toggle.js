@@ -7,6 +7,7 @@ const FEATURES = {
   autosticker: ["isAutoStickerOn", "Auto sticker from images"],
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],
   only91: ["is91Only", "Only +91 numbers can join"],
+  livescore: ["isLiveScoreOn", "Live football score updates (top 5 leagues)"],
 };
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
@@ -47,7 +48,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["toggle", "features"],
-  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91).",
+  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore).",
   usage: "toggle | toggle <feature> on|off",
   handler,
 });

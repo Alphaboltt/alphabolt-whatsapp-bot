@@ -13,6 +13,7 @@ const createGroupData = async (groupJid, groupMetadata) => {
         isChatBotOn: false,
         is91Only: false,
         isRankNotifOn: false,
+        isLiveScoreOn: false,
         grpName: groupMetadata.subject,
         desc: groupMetadata.desc ? groupMetadata.desc.toString() : "",
         cmdBlocked: [],
