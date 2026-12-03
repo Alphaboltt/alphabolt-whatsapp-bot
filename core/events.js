@@ -6,6 +6,7 @@ import { handleWordGameAnswer } from "../features/wordGame.js";
 import { handleWhoAmIAnswer } from "../features/whoAmI.js";
 import { handleMostLikelyVote } from "../features/mostLikely.js";
 import { startLiveScores } from "../features/liveScores.js";
+import { startFootballNews } from "../features/footballNews.js";
 import getGroupEvent from "./groupEvent.js";
 import getCallEvent from "./callEvents.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -97,6 +98,8 @@ const events = async (sock, startSock, cache) => {
           warmTimer = setInterval(() => warmGroups(sock, cache), WARM_EVERY_MS).unref();
           // Live football score updates for groups that turned them on (starts once)
           startLiveScores();
+          // Daily 8am football news digest scheduler (starts once)
+          startFootballNews();
         }
       }
 

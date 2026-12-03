@@ -14,6 +14,7 @@ const createGroupData = async (groupJid, groupMetadata) => {
         is91Only: false,
         isRankNotifOn: false,
         isLiveScoreOn: false,
+        isNewsOn: false,
         grpName: groupMetadata.subject,
         desc: groupMetadata.desc ? groupMetadata.desc.toString() : "",
         cmdBlocked: [],

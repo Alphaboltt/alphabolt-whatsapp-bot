@@ -8,6 +8,7 @@ const FEATURES = {
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],
   only91: ["is91Only", "Only +91 numbers can join"],
   livescore: ["isLiveScoreOn", "Live football score updates (top 5 leagues)"],
+  news: ["isNewsOn", "Daily football news at 8am"],
 };
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
@@ -48,7 +49,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["toggle", "features"],
-  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore).",
+  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore, news).",
   usage: "toggle | toggle <feature> on|off",
   handler,
 });
