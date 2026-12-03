@@ -1,5 +1,10 @@
 import axios from "axios";
 
+// Wikipedia rejects requests without a descriptive User-Agent (HTTP 403).
+const WIKI_HEADERS = {
+  "User-Agent": "AlphaboltWhatsAppBot/1.0 (WhatsApp bot; contact via bot owner)",
+};
+
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, prefix } = msgInfoObj;
 
@@ -21,6 +26,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         format: "json",
         srlimit: 1,
       },
+      headers: WIKI_HEADERS,
       timeout: 8000,
     });
 
@@ -44,6 +50,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         explaintext: true,
         format: "json",
       },
+      headers: WIKI_HEADERS,
       timeout: 8000,
     });
 

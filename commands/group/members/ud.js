@@ -1,23 +1,36 @@
-import ud from "urban-dictionary";
+import axios from "axios";
+
+// Direct Urban Dictionary API call. The urban-dictionary library times out
+// inside the systemd service (its https calls bypass the proxy). Fixed
+// 2026-12-03. UD wraps linked words in [brackets]; strip them for readability.
+const clean = (s) => (s || "").replace(/\[([^\]]+)\]/g, "$1").trim();
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping } = msgInfoObj;
   if (!args[0])
     return sendMessageWTyping(from, { text: `*Provide any word to search*` }, { quoted: msg });
+  const term = args.join(" ");
   try {
-    let result = await ud.define(args[0]);
-    let term = result[0].word;
-    let def = result[0].definition;
-    let example = result[0].example;
+    const { data } = await axios.get(
+      `https://api.urbandictionary.com/v0/define?term=${encodeURIComponent(term)}`,
+      { timeout: 10000 },
+    );
+    const result = data?.list?.[0];
+    if (!result)
+      return sendMessageWTyping(
+        from,
+        { text: `❌ No Urban Dictionary meaning found for *${term}*` },
+        { quoted: msg },
+      );
     sendMessageWTyping(
       from,
       {
-        text: `📖 *Urban Dictionary*\n\n🏷️ *Term:* ${term}\n\n📝 *Definition:*\n${def}\n\n💬 *Example:*\n_${example}_`,
+        text: `📖 *Urban Dictionary*\n\n🏷️ *Term:* ${result.word}\n\n📝 *Definition:*\n${clean(result.definition)}\n\n💬 *Example:*\n_${clean(result.example)}_`,
       },
       { quoted: msg },
     );
   } catch (err) {
-    sendMessageWTyping(from, { text: err.toString() }, { quoted: msg });
+    sendMessageWTyping(from, { text: `❌ Could not fetch that meaning. Try again.` }, { quoted: msg });
   }
 };
 

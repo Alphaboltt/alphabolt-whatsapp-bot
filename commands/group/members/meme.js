@@ -62,7 +62,24 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const down_meme = getRandom(".mp4");
   const down_gif = getRandom(".gif");
   const memeURL = "https://meme-api.com/gimme";
-  await axios.get(`${memeURL}`).then((res) => {
+  // meme-api.com goes down on their side sometimes (HTTP 530 seen 2026-12-03).
+  // Retry once, then tell the user plainly instead of failing silently.
+  let memeRes;
+  for (let attempt = 0; attempt < 2 && !memeRes; attempt++) {
+    try {
+      memeRes = await axios.get(memeURL, { timeout: 15000 });
+    } catch (err) {
+      console.error(`meme fetch attempt ${attempt + 1} failed:`, err.message);
+    }
+  }
+  if (!memeRes?.data?.url) {
+    return sendMessageWTyping(
+      from,
+      { text: `❌ The meme source is down right now. Try again in a bit.` },
+      { quoted: msg },
+    );
+  }
+  await Promise.resolve(memeRes).then((res) => {
     let url = res.data.url;
     if (url.includes("jpg") || url.includes("jpeg") || url.includes("png")) {
       sendMessageWTyping(from, { image: { url: res.data.url }, caption: `${res.data.title}` });

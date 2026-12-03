@@ -1,16 +1,47 @@
 import fs from "fs";
-import yts from "yt-search";
 import memoryManager from "../../../utils/memory.js";
 import { readFileEfficiently, isValidVideoFile } from "../../../utils/file.js";
 import { youtubedl, ytdlpOpts, parseYouTubeUrl, downloadLimits } from "../../../utils/ytdlp.js";
 
 const getRandom = (ext) => memoryManager.generateTempFileName(ext);
 
-const findVideoURL = async (name) => {
-  const r = await yts(`${name}`);
-  if (!r.all || r.all.length === 0) return null;
-  return r.all[0].url;
+// YouTube search via Bun fetch + ytInitialData parsing. yt-search (Node https)
+// fails inside the systemd service through the egress proxy (SSL
+// WRONG_VERSION_NUMBER). Fixed 2026-12-03, same fix as song.js.
+const searchYouTubeFirst = async (query) => {
+  const res = await fetch(
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en&gl=US`,
+    {
+      signal: AbortSignal.timeout(20000),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    },
+  );
+  if (!res.ok) throw new Error(`YouTube search HTTP ${res.status}`);
+  const html = await res.text();
+  const marker = "var ytInitialData = ";
+  const start = html.indexOf(marker);
+  if (start < 0) throw new Error("YouTube search: ytInitialData not found");
+  const jsonStart = start + marker.length;
+  const jsonEnd = html.indexOf(";</script>", jsonStart);
+  const data = JSON.parse(html.slice(jsonStart, jsonEnd));
+  const sections =
+    data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+      ?.contents || [];
+  for (const section of sections) {
+    for (const item of section?.itemSectionRenderer?.contents || []) {
+      const v = item?.videoRenderer;
+      if (v?.videoId) return `https://youtube.com/watch?v=${v.videoId}`;
+    }
+  }
+  return null;
 };
+
+const findVideoURL = async (name) => searchYouTubeFirst(name);
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, command, evv } = msgInfoObj;

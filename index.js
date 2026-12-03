@@ -10,6 +10,24 @@ import {
   getLogs,
   getActivity,
 } from "./notify/adminEvents.js";
+import axios from "axios";
+import http from "http";
+import https from "https";
+import { HttpsProxyAgent } from "https-proxy-agent";
+
+// Route axios + Node https through the egress proxy when one is configured.
+// Without this, axios and https-based libraries bypass the proxy and time out
+// inside the systemd service (found 2026-12-03 auditing broken commands:
+// advice, dictionary, gender, love, joke, reddit, wiki, ud all dead).
+const _proxyUrl = process.env.https_proxy || process.env.HTTPS_PROXY;
+if (_proxyUrl) {
+  const _proxyAgent = new HttpsProxyAgent(_proxyUrl);
+  axios.defaults.httpsAgent = _proxyAgent;
+  axios.defaults.httpAgent = _proxyAgent;
+  axios.defaults.proxy = false;
+  https.globalAgent = _proxyAgent;
+  http.globalAgent = _proxyAgent;
+}
 
 // ── Console interceptor — feeds log ring buffer + deduplication ──────────────
 const _log = console.log.bind(console);
