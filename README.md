@@ -142,12 +142,6 @@ pm2 save && pm2 startup
 | `REMOVE_BG_KEY`, `GENIUS_ACCESS_SECRET`, `TWITTER_BEARER_TOKEN`, `SEARCH_ENGINE_KEY` | Optional | Keys for specific commands (removebg, lyric, twitter, image search) |
 | `PORT` | Set by host | Cloud hosts inject this automatically; locally defaults to 8000 |
 
-### Honest notes
-
-- This bot connects through an unofficial WhatsApp API. WhatsApp can restrict or ban numbers that use unofficial clients. Use a number you can afford to lose.
-- The bot must stay online to work. Sleeping free tiers will disconnect it; if it goes quiet, check the host first.
-- Never commit your `.env`. It holds your database string and API keys.
-
 ## 📋 Requirements
 
 - Bun 1.x
