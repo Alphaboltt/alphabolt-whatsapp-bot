@@ -11,7 +11,6 @@
 
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
-import yts from "yt-search";
 
 const LEAGUES = [
   { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
@@ -417,13 +416,64 @@ const parseAgoMinutes = (ago) => {
   return Infinity;
 };
 
+// YouTube search via the public results page (ytInitialData JSON), using
+// Bun fetch. The yt-search package uses Node's https module, which breaks
+// through this machine's egress proxy inside the bot service
+// (SSL WRONG_VERSION_NUMBER — found 2026-12-03 when -highlights failed in
+// production while standalone tests passed). Bun fetch works, so search
+// goes through it. Returns yt-search-shaped results.
+const parseLengthSeconds = (text) => {
+  const parts = (text || "").split(":").map((p) => parseInt(p, 10));
+  if (!parts.length || parts.some(Number.isNaN)) return 0;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+};
+
+const searchYouTube = async (query) => {
+  const res = await fetch(
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en&gl=US`,
+    {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: { ...BROWSER_HEADERS, Accept: "text/html,application/xhtml+xml" },
+    },
+  );
+  if (!res.ok) throw new Error(`YouTube search HTTP ${res.status}`);
+  const html = await res.text();
+  const marker = "var ytInitialData = ";
+  const start = html.indexOf(marker);
+  if (start < 0) throw new Error("YouTube search: ytInitialData not found");
+  const jsonStart = start + marker.length;
+  const jsonEnd = html.indexOf(";</script>", jsonStart);
+  const data = JSON.parse(html.slice(jsonStart, jsonEnd));
+
+  const videos = [];
+  const sections =
+    data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+      ?.contents || [];
+  for (const section of sections) {
+    for (const item of section?.itemSectionRenderer?.contents || []) {
+      const v = item?.videoRenderer;
+      if (!v?.videoId) continue;
+      videos.push({
+        type: "video",
+        videoId: v.videoId,
+        title: (v.title?.runs || []).map((r) => r.text).join(""),
+        url: `https://youtube.com/watch?v=${v.videoId}`,
+        author: { name: (v.ownerText?.runs || []).map((r) => r.text).join("") },
+        duration: { seconds: parseLengthSeconds(v.lengthText?.simpleText) },
+        ago: v.publishedTimeText?.simpleText || "",
+      });
+    }
+  }
+  return { videos };
+};
+
 const findHighlights = async (match) => {
   const queries = [
     `${match.homeFull} vs ${match.awayFull} highlights`,
     `${match.homeFull} ${match.awayFull} highlights`,
   ];
   for (const query of queries) {
-    const r = await yts(query);
+    const r = await searchYouTube(query);
     const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
     // Must be a highlights video about THIS match: both teams named in the title.
     const usable = videos.filter((v) => {
@@ -526,7 +576,7 @@ const findGoalClip = async (match, goal, maxAgeMin = 180) => {
     `${match.homeFull} vs ${match.awayFull} goal`,
   ].filter(Boolean);
   for (const query of queries) {
-    const r = await yts(query);
+    const r = await searchYouTube(query);
     const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
     const usable = videos.filter((v) => {
       const title = (v.title || "").toLowerCase();
