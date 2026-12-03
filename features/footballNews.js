@@ -25,7 +25,7 @@ const FEEDS = [
   { name: "Ben Jacobs", journalist: "Ben Jacobs", url: GNEWS('"Ben Jacobs" transfer') },
 ];
 
-const POLL_MS = 30 * 60_000;
+const POLL_MS = 5 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const ACTIVE_FROM_WAT = 7; // 7:00am
 const ACTIVE_UNTIL_WAT = 23; // 11:00pm
@@ -295,7 +295,7 @@ const startFootballNews = () => {
   // Delay the first poll so it does not fight the bot's startup fetch burst
   setTimeout(() => pollNews().catch((e) => console.error("[footballNews] seed failed:", e.message)), 45_000).unref();
   setInterval(pollNews, POLL_MS).unref();
-  console.log("[footballNews] news watcher started (every 30 min, 7am-11pm WAT)");
+  console.log("[footballNews] news watcher started (every 5 min, 7am-11pm WAT)");
 };
 
 export { startFootballNews, getNewsText, getNewsItems };
