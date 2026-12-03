@@ -6,6 +6,7 @@
 
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
+import yts from "yt-search";
 
 const LEAGUES = [
   { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
@@ -73,6 +74,8 @@ const parseMatch = (e, league) => {
     league,
     home: home.team?.shortDisplayName || home.team?.displayName || "Home",
     away: away.team?.shortDisplayName || away.team?.displayName || "Away",
+    homeFull: home.team?.displayName || home.team?.shortDisplayName || "Home",
+    awayFull: away.team?.displayName || away.team?.shortDisplayName || "Away",
     homeId: home.team?.id,
     awayId: away.team?.id,
     homeScore: parseInt(home.score, 10) || 0,
@@ -136,6 +139,105 @@ const enabledGroups = async () => {
   }
 };
 
+// --- Match highlights (Alphabolt, 2026-12-03) ---
+// Per-goal video files are not available free, so after full time the bot hunts
+// for the official highlights on YouTube and posts the link to the group, so
+// nobody has to go searching for it themselves.
+const HIGHLIGHT_FIRST_TRY_MS = 20 * 60_000; // official highlights land ~30-120 min after FT
+const HIGHLIGHT_RETRY_MS = 30 * 60_000;
+const HIGHLIGHT_MAX_TRIES = 5;
+const HIGHLIGHT_CHECK_MS = 5 * 60_000;
+const TRUSTED_CHANNELS = [
+  "premier league", "laliga", "serie a", "bundesliga", "ligue 1",
+  "sky sports", "tnt sports", "espn fc", "espn uk", "bein sports",
+  "nbc sports", "cbs sports golazo", "onefootball", "amazon prime video sport",
+];
+
+// matchId -> { match, tries, nextTryAt }
+const pendingHighlights = new Map();
+let checkingHighlights = false;
+
+const titleHasTeam = (title, full, short) =>
+  title.includes((full || "").toLowerCase()) || title.includes((short || "").toLowerCase());
+
+const findHighlights = async (match) => {
+  const queries = [
+    `${match.homeFull} vs ${match.awayFull} highlights`,
+    `${match.homeFull} ${match.awayFull} highlights`,
+  ];
+  for (const query of queries) {
+    const r = await yts(query);
+    const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
+    // Must be a highlights video about THIS match: both teams named in the title.
+    const usable = videos.filter((v) => {
+      const title = (v.title || "").toLowerCase();
+      const secs = v.duration?.seconds || 0;
+      return (
+        title.includes("highlight") &&
+        secs >= 120 &&
+        secs <= 1800 &&
+        titleHasTeam(title, match.homeFull, match.home) &&
+        titleHasTeam(title, match.awayFull, match.away)
+      );
+    });
+    if (!usable.length) continue;
+    // Prefer uploads from the last few hours so an old meeting of the same
+    // teams never gets posted by mistake.
+    const recent = usable.filter((v) => /minute|hour/i.test(v.ago || ""));
+    const pool = recent.length ? recent : usable;
+    const scoreStrs = [
+      `${match.homeScore}-${match.awayScore}`,
+      `${match.homeScore} - ${match.awayScore}`,
+    ];
+    const hasScore = (v) => scoreStrs.some((s) => (v.title || "").includes(s));
+    const isTrusted = (v) =>
+      TRUSTED_CHANNELS.some((ch) => (v.author?.name || "").toLowerCase().includes(ch));
+    return (
+      pool.find((v) => isTrusted(v) && hasScore(v)) ||
+      pool.find(isTrusted) ||
+      pool.find(hasScore) ||
+      pool[0]
+    );
+  }
+  return null;
+};
+
+const checkHighlights = async () => {
+  if (checkingHighlights || !pendingHighlights.size) return;
+  checkingHighlights = true;
+  try {
+    const now = Date.now();
+    for (const [id, job] of [...pendingHighlights]) {
+      if (now < job.nextTryAt) continue;
+      let video = null;
+      try {
+        video = await findHighlights(job.match);
+      } catch (err) {
+        console.error("[liveScores] highlights search failed:", err.message);
+      }
+      if (video) {
+        pendingHighlights.delete(id);
+        const sock = getSock();
+        if (!sock?.user) continue;
+        const groups = await enabledGroups();
+        const text = `🎬 *Highlights* — ${scoreLine(job.match)}\n${video.url}`;
+        for (const jid of groups) {
+          await sock.sendMessage(jid, { text }).catch((e) =>
+            console.error("[liveScores highlights send]", e.message),
+          );
+        }
+        console.log(`[liveScores] highlights posted for ${job.match.home} vs ${job.match.away}`);
+      } else {
+        job.tries += 1;
+        if (job.tries >= HIGHLIGHT_MAX_TRIES) pendingHighlights.delete(id);
+        else job.nextTryAt = now + HIGHLIGHT_RETRY_MS;
+      }
+    }
+  } finally {
+    checkingHighlights = false;
+  }
+};
+
 const pollOnce = async () => {
   if (polling) return;
   polling = true;
@@ -154,7 +256,12 @@ const pollOnce = async () => {
     const seen = new Set();
     for (const m of all) {
       seen.add(m.id);
-      updates.push(...diffMatch(state.get(m.id), m));
+      const prev = state.get(m.id);
+      updates.push(...diffMatch(prev, m));
+      // Full time just happened: start hunting for the official highlights
+      if (prev && prev.state !== "post" && m.state === "post" && !pendingHighlights.has(m.id)) {
+        pendingHighlights.set(m.id, { match: m, tries: 0, nextTryAt: Date.now() + HIGHLIGHT_FIRST_TRY_MS });
+      }
       state.set(m.id, m);
     }
     // Drop matches ESPN no longer lists (day rolled over)
@@ -188,6 +295,7 @@ const startLiveScores = () => {
     .then(() => console.log(`[liveScores] started, tracking ${state.size} matches`))
     .catch((e) => console.error("[liveScores] seed failed:", e.message));
   setInterval(pollOnce, POLL_MS).unref();
+  setInterval(checkHighlights, HIGHLIGHT_CHECK_MS).unref();
 };
 
 // On-demand text for the -scores command: today's top-5-league matches.
@@ -227,4 +335,4 @@ const getTodayScoresText = async () => {
   return `⚽ *Today's matches* (top 5 leagues)\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
 };
 
-export { startLiveScores, getTodayScoresText, diffMatch, parseMatch };
+export { startLiveScores, getTodayScoresText, diffMatch, parseMatch, findHighlights };
