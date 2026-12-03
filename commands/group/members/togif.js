@@ -97,7 +97,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         video: await readFile(out),
         gifPlayback: true,
         mimetype: "video/mp4",
-        caption: "Sent by eva",
+        caption: "Sent by Alphabolt",
       },
       { quoted: msg },
     );

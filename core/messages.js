@@ -224,12 +224,12 @@ const getCommand = async (sock, msg, cache) => {
     if (!types.includes(type)) return;
 
     if (type == "buttonsResponseMessage") {
-      if (msg.message.buttonsResponseMessage.selectedButtonId == "eva")
+      if (msg.message.buttonsResponseMessage.selectedButtonId == "bolt")
         body = body.startsWith(prefix) ? body : prefix + body;
     } else if (type == "templateButtonReplyMessage") {
       body = body.startsWith(prefix) ? body : prefix + body;
     } else if (type == "listResponseMessage") {
-      if (msg.message.listResponseMessage.singleSelectReply.selectedRowId == "eva")
+      if (msg.message.listResponseMessage.singleSelectReply.selectedRowId == "bolt")
         body = body.startsWith(prefix) ? body : prefix + body;
     }
 
@@ -445,14 +445,14 @@ const getCommand = async (sock, msg, cache) => {
     // Log text messages to chat history for gemini summarization.
     // Only in groups where the bot is switched on (it used to log every group, even ones that never opted in),
     // and only after the blocked-user check.
-    // Skip: commands (prefix), eva triggers, bot's own messages
-    const isEvaTrigger = body.trim().split(" ")[0].toLowerCase() === "eva";
+    // Skip: commands (prefix), bolt triggers, bot's own messages
+    const isBoltTrigger = body.trim().split(" ")[0].toLowerCase() === "bolt";
     if (
       isGroup &&
       groupData?.isBotOn &&
       body &&
       !isCmd &&
-      !isEvaTrigger &&
+      !isBoltTrigger &&
       !msg.key.fromMe &&
       (type === "conversation" || type === "extendedTextMessage")
     ) {
@@ -511,11 +511,11 @@ const getCommand = async (sock, msg, cache) => {
       const now = Date.now();
       if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
         chatCooldowns.set(from, now);
-        // "eva hello" still works; drop the trigger word from the prompt.
-        const chatText = body.replace(/^eva\b[ ,:]*/i, "").trim() || body;
-        commandsPublic["eva"](sock, msg, from, args, {
+        // "bolt hello" still works; drop the trigger word from the prompt.
+        const chatText = body.replace(/^bolt\b[ ,:]*/i, "").trim() || body;
+        commandsPublic["bolt"](sock, msg, from, args, {
           sendMessageWTyping,
-          command: "eva",
+          command: "bolt",
           updateName:
             updateName == "" || updateName == null || updateName == undefined
               ? senderData?.username

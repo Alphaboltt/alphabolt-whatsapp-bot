@@ -2,7 +2,7 @@ import { getGroupData, group } from "../../db/groupData.js";
 
 const FEATURES = {
   bot: ["isBotOn", "Bot replies in this group"],
-  eva: ["isChatBotOn", "Eva AI chat"],
+  bolt: ["isChatBotOn", "Bolt AI chat"],
   img: ["isImgOn", "Image search"],
   autosticker: ["isAutoStickerOn", "Auto sticker from images"],
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],
@@ -47,7 +47,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["toggle", "features"],
-  desc: "See or switch this group's features (bot, eva, img, autosticker, ranknotif, only91).",
+  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91).",
   usage: "toggle | toggle <feature> on|off",
   handler,
 });

@@ -274,8 +274,8 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 };
 
 export default () => ({
-  cmd: ["ai", "eva", "gemini"],
-  desc: "Chat with Alphabolt AI. In groups, just start a message with 'eva'.",
+  cmd: ["ai", "bolt", "gemini"],
+  desc: "Chat with Alphabolt AI. In groups, just start a message with 'bolt'.",
   usage: "ai <text>",
   handler,
 });

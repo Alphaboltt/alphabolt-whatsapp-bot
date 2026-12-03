@@ -66,7 +66,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       {
         audio: { url: url },
         mimetype: "audio/mpeg",
-        fileName: "eva.mp3",
+        fileName: "bolt.mp3",
       },
       { quoted: msg },
     );

@@ -48,11 +48,11 @@ export default function Login() {
       <div className='w-full max-w-[340px] bg-s1 border border-line rounded-[18px] p-8'>
         <div className='text-center mb-6 pb-6 border-b border-line'>
           <img
-            src='/eva.jpg'
-            alt='Eva'
+            src='/bolt.jpg'
+            alt='Bolt'
             className='size-14 rounded-2xl object-cover border border-line mx-auto mb-3'
           />
-          <h1 className='text-[1.1rem] font-bold'>Eva Bot</h1>
+          <h1 className='text-[1.1rem] font-bold'>Alphabolt Bot</h1>
           <p className='text-xs text-muted mt-1'>Admin Panel — Restricted Access</p>
         </div>
 

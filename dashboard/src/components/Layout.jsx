@@ -67,12 +67,12 @@ export default function Layout({ children }) {
       <aside className='flex flex-row md:flex-col flex-wrap md:flex-nowrap items-center md:items-stretch justify-between md:justify-start gap-0.5 shrink-0 w-full md:w-[234px] min-[1920px]:w-[260px] min-[2560px]:w-[300px] bg-s1 border-b md:border-b-0 md:border-r border-line px-3.5 py-2.5 md:py-[18px] md:overflow-y-auto'>
         <div className='flex items-center gap-2.5 px-1 py-0.5 md:mb-5'>
           <img
-            src='/eva.jpg'
-            alt='Eva'
+            src='/bolt.jpg'
+            alt='Bolt'
             className='size-9 rounded-[10px] object-cover border border-line shrink-0'
           />
           <div>
-            <h1 className='text-[0.95rem] font-bold leading-tight'>Eva Bot</h1>
+            <h1 className='text-[0.95rem] font-bold leading-tight'>Alphabolt Bot</h1>
             <p className='text-[0.7rem] text-muted mt-0.5'>{stats?.botNumber || 'Loading…'}</p>
           </div>
         </div>

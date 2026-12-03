@@ -72,7 +72,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
           {
             image: await fs.promises.readFile(outputPath),
             mimetype: "image/png",
-            caption: `*Sent by eva*`,
+            caption: `*Sent by Alphabolt*`,
           },
           { quoted: msg },
         );
