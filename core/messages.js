@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { isDmChatbotEnabled } from "../features/dmChatbot.js";
 dotenv.config();
 
 import messageQueue from "../queue/messageQueue.js";
@@ -507,7 +508,8 @@ const getCommand = async (sock, msg, cache) => {
       (type == "conversation" || type == "extendedTextMessage") &&
       !isCmd &&
       /[\p{L}\p{N}]/u.test(body); // skip emoji/punctuation-only messages
-    if (isChatText && ((isGroup && isChatBotOn) || (!isGroup && isOwner))) {
+    const dmChatOn = !isGroup && isOwner ? await isDmChatbotEnabled() : false;
+    if (isChatText && ((isGroup && isChatBotOn) || dmChatOn)) {
       const now = Date.now();
       if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
         chatCooldowns.set(from, now);

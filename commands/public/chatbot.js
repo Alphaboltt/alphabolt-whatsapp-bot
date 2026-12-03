@@ -7,6 +7,7 @@ import { extractPhoneNumber } from "../../utils/lid.js";
 import { getChatMessages, formatChatLines } from "../../utils/chatLogger.js";
 
 import { askLLM } from "../../utils/chat.js";
+import { isDmChatbotEnabled } from "../../features/dmChatbot.js";
 
 const MAX_OUTPUT_TOKENS = 650; // ~500 words max
 
@@ -261,6 +262,13 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       );
     }
   } else {
+    if (!(await isDmChatbotEnabled())) {
+      return sendMessageWTyping(
+        from,
+        { text: `🤖 Chatbot is OFF in DMs. Turn it back on with *-dmchat on*.` },
+        { quoted: msg },
+      );
+    }
     if (msgInfoObj.isOwner) {
       chat(prompt, from, msg, taggedMember, msgInfoObj, null, tagMessage, tagMessageSenderJID);
     } else {
