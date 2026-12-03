@@ -73,6 +73,44 @@ const decodeEntities = (s) =>
     .replace(/<[^>]+>/g, "")
     .trim();
 
+
+// A bit of the story: clean the RSS description into a short snippet.
+// Google News descriptions are HTML link lists that repeat the headline,
+// so anything that looks like that (or is too short / just the title) is dropped.
+const cleanSnippet = (desc, title) => {
+  let t = (desc || "").replace(/\s+/g, " ").trim();
+  if (!t || t.length < 30) return "";
+  if (/news\.google\.com|href=/i.test(t)) return "";
+  const norm = (x) => x.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+  if (norm(t).startsWith(norm(title).slice(0, 40))) {
+    t = t.slice(title.length).replace(/^[-–—:,. ]+/, "").trim();
+    if (t.length < 30) return "";
+  }
+  if (t.length > 220) t = t.slice(0, 220).replace(/\s+\S*$/, "") + "…";
+  return t;
+};
+
+// WhatsApp text cannot hide a URL inside a word (no markdown links), so the
+// closest clean look is a short link after "Read more:". is.gd via curl
+// (same reliable route as the feeds), cached, raw link as fallback.
+const shortCache = new Map();
+const shortenLink = async (url) => {
+  if (!url || url.length <= 40) return url;
+  if (shortCache.has(url)) return shortCache.get(url);
+  let out = url;
+  try {
+    const proc = Bun.spawn(
+      ["curl", "-s", "--max-time", "10", `https://is.gd/create.php?format=simple&url=${encodeURIComponent(url)}`],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const text = (await new Response(proc.stdout).text()).trim();
+    await proc.exited;
+    if (/^https?:\/\/is\.gd\/[A-Za-z0-9]+$/.test(text)) out = text;
+  } catch { /* keep raw link */ }
+  shortCache.set(url, out);
+  return out;
+};
+
 const parseRss = (xml, feed) => {
   const items = [];
   const blocks = xml.match(/<item[\s>][\s\S]*?<\/item>/g) || [];
@@ -80,12 +118,14 @@ const parseRss = (xml, feed) => {
     let title = decodeEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
     const link = decodeEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1]);
     const pub = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]?.trim();
+    const desc = decodeEntities(block.match(/<description>([\s\S]*?)<\/description>/)?.[1]);
     if (!title || !link) continue;
     // Google News titles end with " - Outlet Name" (hyphen or en dash); drop it
     if (feed.journalist) title = title.replace(/\s+[-–—]\s+[^-–—]+$/, "").trim();
     items.push({
       title,
       link,
+      desc: cleanSnippet(desc, title),
       source: feed.name,
       journalist: feed.journalist || "",
       time: pub ? Date.parse(pub) || 0 : 0,
@@ -169,15 +209,19 @@ const fetchAllItems = async () => {
 
 const getNewsItems = async (limit = 6) => (await fetchAllItems()).slice(0, limit);
 
-const formatItems = (items) =>
-  items
-    .map((it, i) => {
+const formatItems = async (items) => {
+  const parts = await Promise.all(
+    items.map(async (it, i) => {
       const head = it.journalist
         ? `🗞 *${it.journalist}:* ${it.title}`
         : `${i + 1}. *${it.title}* (${it.source})`;
-      return `${head}\n${it.link}`;
-    })
-    .join("\n\n");
+      const snippet = it.desc ? `\n_${it.desc}_` : "";
+      const link = await shortenLink(it.link);
+      return `${head}${snippet}\nRead more: ${link}`;
+    }),
+  );
+  return parts.join("\n\n");
+};
 
 const getNewsText = async (limit = 6) => {
   const items = await getNewsItems(limit);
@@ -188,7 +232,7 @@ const getNewsText = async (limit = 6) => {
     day: "numeric",
     month: "short",
   }).format(new Date());
-  return `📰 *Football News* — ${today}\n━━━━━━━━━━━━━━━━\n${formatItems(items)}`;
+  return `📰 *Football News* — ${today}\n━━━━━━━━━━━━━━━━\n${await formatItems(items)}`;
 };
 
 const watHour = () =>
@@ -230,7 +274,7 @@ const pollNews = async () => {
     const docs = await group.find({ isNewsOn: true }, { projection: { _id: 1 } }).toArray();
     if (!docs.length) return;
 
-    const text = `📰 *Football News*\n━━━━━━━━━━━━━━━━\n${formatItems(news.slice(0, MAX_PER_POST))}`;
+    const text = `📰 *Football News*\n━━━━━━━━━━━━━━━━\n${await formatItems(news.slice(0, MAX_PER_POST))}`;
     for (const d of docs) {
       await sock.sendMessage(d._id, { text }).catch((e) =>
         console.error("[footballNews send]", e.message),
