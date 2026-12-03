@@ -128,8 +128,8 @@ pm2 save && pm2 startup
 
 1. Open your deployed app URL and log in to the dashboard with your `ADMIN_PASSWORD`.
 2. Pair your number, either way:
-   - **QR code:** open the QR page on the dashboard and scan it with WhatsApp (**Settings → Linked Devices → Link a Device**).
-   - **Number code:** enter your WhatsApp number (country code + digits) in the pairing section. A code appears. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
+   - **QR code:** your QR code appears on the QR page of your deployed dashboard (your app URL). Open it and scan the code with WhatsApp (**Settings → Linked Devices → Link a Device**).
+   - **Number code:** in the pairing section of that same dashboard, enter your WhatsApp number (country code + digits). A code appears on screen. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
 3. Done. The session is stored in MongoDB, so you pair once. Send `-help` to test.
 
 ### Environment variables
