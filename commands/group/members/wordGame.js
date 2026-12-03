@@ -17,7 +17,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `How it works:\n` +
       `• Turn by turn, the bot gives you a random letter (A-Z).\n` +
       `• Reply with a word starting with that letter.\n` +
-      `• Starts at 3-letter words. When the bot sees it is too easy, it raises the length (4, 5, 6...).\n` +
+      `• Any length counts, as long as it is a real word.\n` +
       `• 15 seconds per turn. Run out of time and you're OUT.\n` +
       `• You cannot use a word another player has already used.\n` +
       `• Last player standing wins!\n\n` +
@@ -67,7 +67,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["wordgame", "words", "lettergame"],
-  desc: "Word game for the group: random letter, growing word length, last one standing wins.",
+  desc: "Word game for the group: random letter, any real word starting with it, last one standing wins.",
   usage: "wordgame [top|stop|help]",
   handler,
 });

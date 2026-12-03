@@ -8,14 +8,10 @@ const PREFIX = process.env.PREFIX || "-";
 const JOIN_TIME_MS = 30_000;
 const TURN_TIME_MS = 15_000;
 const NEXT_DELAY_MS = 2_000;
-const START_LEVEL = 3;
 const MIN_PLAYERS = 2;
-// Level-up rule (Alphabolt, 2026-12-02): do not raise the word length every round.
-// Stay at a level for at least MIN_ROUNDS_PER_LEVEL rounds, then level up only when
-// the bot sees it is easy: average correct-answer time at or under EASY_AVG_MS and
-// nobody eliminated that round.
-const MIN_ROUNDS_PER_LEVEL = 2;
-const EASY_AVG_MS = 7_000;
+// Word-length rule (Alphabolt, 2026-12-03): length does not matter. A word counts
+// as long as it starts with the chosen letter and is a real dictionary word, whether
+// it is 3 letters or 7. (The old exact-length levels were removed at his instruction.)
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 // Dictionary: words_alpha.txt from dwyl/english-words, filtered to 3-15 letters.
@@ -78,7 +74,6 @@ const endGame = async (sock, groupJid, game, stoppedEarly = false) => {
   if (winner) {
     const text =
       `🏆 *Last one standing: @${winner.jid.split("@")[0]} (${winner.name})!*\n` +
-      `Survived up to *${game.level}-letter* words.\n` +
       `━━━━━━━━━━━━━━━━\n${stats}\n\n` +
       `Type ${PREFIX}wordgame top for the all-time leaderboard.`;
     await send(sock, groupJid, text, [winner.jid]);
@@ -95,7 +90,7 @@ const askWord = (sock, groupJid, game, player) => {
 
   const text =
     `🎯 @${player.jid.split("@")[0]} (${player.name}), your turn!\n` +
-    `🔤 Letter: *${game.currentLetter}* — give a *${game.level}-letter* word starting with *${game.currentLetter}*.\n` +
+    `🔤 Letter: *${game.currentLetter}* — give a word starting with *${game.currentLetter}* (any length).\n` +
     `⏱ ${TURN_TIME_MS / 1000} seconds!`;
   send(sock, groupJid, text, [player.jid]);
 
@@ -103,7 +98,6 @@ const askWord = (sock, groupJid, game, player) => {
     if (!game.awaiting || game.currentPlayer !== player) return;
     game.awaiting = false;
     player.alive = false;
-    game.roundEliminated = true;
     game.playedThisRound.add(player.jid);
     const left = alivePlayers(game).length;
     send(
@@ -117,15 +111,6 @@ const askWord = (sock, groupJid, game, player) => {
   }, TURN_TIME_MS);
 };
 
-// Decide whether a finished round was easy enough to raise the word length.
-const shouldLevelUp = ({ roundsAtLevel, roundTimes, roundEliminated }) => {
-  if (roundsAtLevel < MIN_ROUNDS_PER_LEVEL) return false;
-  if (roundEliminated) return false;
-  if (!roundTimes.length) return false;
-  const avg = roundTimes.reduce((a, b) => a + b, 0) / roundTimes.length;
-  return avg <= EASY_AVG_MS;
-};
-
 const nextTurn = (sock, groupJid, game) => {
   const alive = alivePlayers(game);
   if (alive.length <= 1) {
@@ -133,27 +118,9 @@ const nextTurn = (sock, groupJid, game) => {
     return;
   }
 
-  // A full round just finished: everyone alive has played. Decide on the level.
+  // A full round just finished: everyone alive has played. Start a fresh round.
   if (alive.every((p) => game.playedThisRound.has(p.jid))) {
-    game.roundsAtLevel += 1;
-    const levelUp = shouldLevelUp(game);
     game.playedThisRound.clear();
-    game.roundTimes = [];
-    game.roundEliminated = false;
-    if (levelUp) {
-      game.level += 1;
-      game.roundsAtLevel = 0;
-      send(
-        sock,
-        groupJid,
-        `📈 *Too easy! Level up!* Now *${game.level}-letter* words.\nPlayers left: ${alive.length}`,
-      );
-      setTimeout(() => {
-        if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
-      }, NEXT_DELAY_MS);
-      return;
-    }
-    // Not easy enough yet: stay at this level and play on.
   }
 
   // Next alive player in turn order
@@ -174,8 +141,8 @@ const beginPlay = async (sock, groupJid, game) => {
     sock,
     groupJid,
     `🔤 *Game on!* ${game.players.length} players, last one standing wins.\n` +
-      `Start at *${START_LEVEL}-letter* words. When the bot sees it is too easy, it raises the length: 4, 5, 6...\n` +
       `Each turn you get a random letter and ${TURN_TIME_MS / 1000} seconds.\n` +
+      `Give any real word starting with that letter. Any length counts, 3 letters or 10.\n` +
       `No repeating a word another player has used. Run out of time and you're OUT!\n` +
       `━━━━━━━━━━━━━━━━\n*Turn order:*\n${order}`,
   );
@@ -193,10 +160,6 @@ const startWordGame = async (sock, groupJid, { startedBy } = {}) => {
     phase: "joining",
     players: [],
     turnIdx: -1,
-    level: START_LEVEL,
-    roundsAtLevel: 0,
-    roundTimes: [],
-    roundEliminated: false,
     playedThisRound: new Set(),
     usedWords: new Set(),
     timer: null,
@@ -213,8 +176,8 @@ const startWordGame = async (sock, groupJid, { startedBy } = {}) => {
     groupJid,
     `🔤 *Word Game!*\n` +
       `Who is interested? Type *join* in the next ${JOIN_TIME_MS / 1000} seconds to enter.\n` +
-      `The bot gives you a random letter, you give a word starting with it.\n` +
-      `Starts at ${START_LEVEL} letters. When it gets too easy, the bot raises it. Last one standing wins!`,
+      `The bot gives you a random letter, you give a word starting with it. Any length counts.\n` +
+      `Last one standing wins!`,
   );
 
   game.timer = setTimeout(async () => {
@@ -282,10 +245,6 @@ const handleWordGameAnswer = async (sock, msg) => {
       await send(sock, groupJid, `❌ Must start with *${game.currentLetter}*, ${name}! Clock is running...`);
       return;
     }
-    if (word.length !== game.level) {
-      await send(sock, groupJid, `❌ Must be *${game.level} letters*, ${name}! Clock is running...`);
-      return;
-    }
     if (game.usedWords.has(word)) {
       await send(sock, groupJid, `❌ *${word}* already used! Try another.`);
       return;
@@ -300,7 +259,6 @@ const handleWordGameAnswer = async (sock, msg) => {
     if (game.timer) clearTimeout(game.timer);
     game.usedWords.add(word);
     player.words += 1;
-    game.roundTimes.push(Date.now() - game.turnStartAt);
     game.playedThisRound.add(player.jid);
 
     await send(sock, groupJid, `✅ *${word}* — correct, ${name}!`);
@@ -313,4 +271,4 @@ const handleWordGameAnswer = async (sock, msg) => {
   }
 };
 
-export { startWordGame, stopWordGame, isWordGameActive, getWordGameStarter, handleWordGameAnswer, shouldLevelUp };
+export { startWordGame, stopWordGame, isWordGameActive, getWordGameStarter, handleWordGameAnswer };
