@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Alphabolt WhatsApp Bot website
+    url: https://alphabolt-whatsapp-bot.vercel.app
+    about: Deploy guides, pairing help and the full feature list.
+  - name: Support on WhatsApp
+    url: https://wa.me/2347065552478
+    about: Stuck on a deploy or pairing? Message Alphabolt directly.
+  - name: Support on Telegram
+    url: https://t.me/alphaboltarts
+    about: Questions and quick help on Telegram.
