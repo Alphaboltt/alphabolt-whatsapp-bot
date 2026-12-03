@@ -23,6 +23,9 @@ async function checkRedis() {
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, startTime, updateName } = msgInfoObj;
+  // Right after a fresh pairing sock.user.name can be "~" or undefined.
+  const displayName =
+    updateName && updateName !== "~" ? updateName : msg.pushName || "there";
 
   const uptime = process.uptime();
   const hours = Math.floor(uptime / 3600);
@@ -45,7 +48,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const st = (ok) => (ok === null ? "⚪" : ok ? "🟢" : "🔴");
 
   const response =
-    `*👋🏻 Hello ${updateName}*\n\n` +
+    `*👋🏻 Hello ${displayName}*\n\n` +
     `*🎾 Bolt is Online!*\n` +
     `*🟢 Response:* ${responseTime >= 1000 ? `${responseTimeInSeconds.toFixed(2)}s` : `${responseTime.toFixed(2)}ms`}\n` +
     `*⏱️ Uptime:* ${simpleUptime}\n` +
