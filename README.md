@@ -142,10 +142,6 @@ pm2 save && pm2 startup
 | `REMOVE_BG_KEY`, `GENIUS_ACCESS_SECRET`, `TWITTER_BEARER_TOKEN`, `SEARCH_ENGINE_KEY` | Optional | Keys for specific commands (removebg, lyric, twitter, image search) |
 | `PORT` | Set by host | Cloud hosts inject this automatically; locally defaults to 8000 |
 
-### Make it yours
-
-Search the codebase for `Alphabolt` and replace it with your own name: sticker pack/author defaults, menu headers, dashboard title and the AI persona all pick it up from there. Set your own `PREFIX`, your own numbers, your own keys. One deployment = one WhatsApp number.
-
 ### Honest notes
 
 - This bot connects through an unofficial WhatsApp API. WhatsApp can restrict or ban numbers that use unofficial clients. Use a number you can afford to lose.
