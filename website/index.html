@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="description" content="Alphabolt WhatsApp Bot. Sound stickers, group games, AI chatbot, auto contact saving, downloads and more. Deploy your own on Railway, Heroku, Render or a VPS." />
+<link rel="icon" href="data:," />
+<title>Alphabolt WhatsApp Bot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#0A0A0F;
+    --bg-2:#0E0E16;
+    --panel:rgba(255,255,255,.04);
+    --panel-2:rgba(255,255,255,.06);
+    --stroke:rgba(255,255,255,.09);
+    --stroke-2:rgba(255,255,255,.14);
+    --text:#F4F2FA;
+    --muted:#A7A3B8;
+    --muted-2:#7E7A92;
+    --violet:#7C3AED;
+    --violet-2:#A855F7;
+    --violet-soft:rgba(124,58,237,.16);
+    --green:#25D366;
+    --chat-bg:#0B1114;
+    --radius:20px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Plus Jakarta Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  a{color:inherit}
+  ::selection{background:var(--violet); color:#fff}
+
+  /* ambient glows, kept restrained */
+  .glow{position:absolute; border-radius:50%; filter:blur(90px); pointer-events:none}
+  .glow-a{width:560px;height:560px; background:rgba(124,58,237,.22); top:-220px; right:-120px}
+  .glow-b{width:420px;height:420px; background:rgba(168,85,247,.12); top:520px; left:-220px}
+
+  .wrap{max-width:1120px; margin:0 auto; padding:0 20px; position:relative}
+  @media(min-width:768px){ .wrap{padding:0 32px} }
+
+  /* ---------- HERO ---------- */
+  header{position:relative; overflow:hidden; padding:56px 0 64px}
+  @media(min-width:900px){ header{padding:84px 0 96px} }
+  .hero-grid{display:grid; gap:48px; align-items:center}
+  @media(min-width:960px){ .hero-grid{grid-template-columns:1.05fr .95fr; gap:56px} }
+
+  .badge{
+    display:inline-flex; align-items:center; gap:8px;
+    border:1px solid var(--stroke-2); background:var(--panel);
+    padding:7px 13px 7px 9px; border-radius:999px;
+    font-size:13px; font-weight:600; color:#D9D4EC; letter-spacing:.01em;
+  }
+  .badge .dot{width:8px;height:8px;border-radius:50%;background:var(--green); box-shadow:0 0 0 4px rgba(37,211,102,.15)}
+  h1{
+    margin:22px 0 0; font-size:clamp(2.5rem, 7vw, 4.35rem);
+    line-height:1.02; letter-spacing:-.03em; font-weight:800;
+  }
+  h1 .grad{background:linear-gradient(92deg,#C4B5FD 0%, #A855F7 48%, #7C3AED 100%); -webkit-background-clip:text; background-clip:text; color:transparent}
+  .tagline{margin:18px 0 0; font-size:clamp(1.25rem,3vw,1.6rem); font-weight:700; letter-spacing:-.015em; color:#fff}
+  .lede{margin:12px 0 0; font-size:1.05rem; color:var(--muted); max-width:34rem}
+  .lede strong{color:#E9E5F7; font-weight:600}
+  .cta-row{display:flex; flex-wrap:wrap; gap:12px; margin-top:30px}
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:9px;
+    min-height:52px; padding:13px 22px; border-radius:14px;
+    font-weight:700; font-size:15px; text-decoration:none; border:1px solid transparent;
+    transition:transform .15s ease, border-color .15s ease, background .15s ease;
+  }
+  .btn:active{transform:scale(.98)}
+  .btn-primary{background:linear-gradient(135deg, var(--violet) 0%, var(--violet-2) 100%); color:#fff; box-shadow:0 12px 32px rgba(124,58,237,.35)}
+  .btn-primary:hover{transform:translateY(-1px)}
+  .btn-ghost{background:var(--panel); border-color:var(--stroke-2); color:#fff}
+  .btn-ghost:hover{background:var(--panel-2)}
+  .hero-meta{margin-top:20px; display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted-2); font-size:13.5px; font-weight:500}
+  .hero-meta span{display:inline-flex; align-items:center; gap:7px}
+  .hero-meta svg{flex:none}
+
+  /* ---------- CHAT MOCKUP ---------- */
+  .phone{
+    background:linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
+    border:1px solid var(--stroke-2); border-radius:28px; padding:10px;
+    box-shadow:0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.4);
+    max-width:430px; margin:0 auto; width:100%;
+  }
+  .chat{
+    background:var(--chat-bg); border-radius:20px; overflow:hidden;
+    background-image:radial-gradient(rgba(255,255,255,.035) 1px, transparent 1px); background-size:18px 18px;
+  }
+  .chat-head{
+    display:flex; align-items:center; gap:11px; padding:13px 14px;
+    background:#131B21; border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  .avatar{
+    width:40px;height:40px;border-radius:50%; flex:none;
+    background:linear-gradient(135deg, var(--violet), var(--violet-2));
+    display:grid; place-items:center; font-weight:800; font-size:17px; color:#fff;
+  }
+  .chat-head .name{font-weight:700; font-size:15px; line-height:1.2}
+  .chat-head .status{font-size:12.5px; color:#8ED9A8; line-height:1.2}
+  .chat-head .icons{margin-left:auto; display:flex; gap:16px; color:#AEBAC1}
+  .chat-body{padding:16px 12px 14px; display:flex; flex-direction:column; gap:8px}
+  .day{align-self:center; background:#1C262E; color:#B8C2C9; font-size:11.5px; font-weight:600; padding:5px 11px; border-radius:8px}
+  .msg{max-width:84%; padding:8px 10px 6px; border-radius:10px; font-size:14px; line-height:1.45; position:relative; box-shadow:0 1px 1px rgba(0,0,0,.25)}
+  .msg .time{display:block; text-align:right; font-size:10.5px; color:rgba(255,255,255,.45); margin-top:3px}
+  .msg.in{background:#1F2C34; color:#E9EDEF; border-top-left-radius:2px; align-self:flex-start}
+  .msg.out{background:#005C4B; color:#E7FFDB; border-top-right-radius:2px; align-self:flex-end}
+  .msg.out .time{color:rgba(231,255,219,.6)}
+  .msg code{font-family:"JetBrains Mono", monospace; font-size:13px; background:rgba(255,255,255,.1); padding:1px 5px; border-radius:5px}
+  .msg .who{font-size:12.5px; font-weight:700; color:#C4B5FD; margin-bottom:2px}
+  .msg .ai-label{font-style:italic; font-weight:700; color:#E9D5FF}
+  .sticker-row{display:flex; align-items:center; gap:10px}
+  .sticker-art{
+    width:56px;height:56px;border-radius:12px; flex:none;
+    background:linear-gradient(135deg,#2A1B4D,#4C1D95); border:1px solid rgba(255,255,255,.14);
+    display:grid; place-items:center; color:#E9D5FF;
+  }
+  .wave{display:flex; align-items:center; gap:2.5px; height:26px}
+  .wave i{display:block; width:3px; border-radius:3px; background:#AEBAC1}
+  .play{width:30px;height:30px;border-radius:50%; background:var(--green); display:grid; place-items:center; flex:none; color:#06281A}
+  .quiz-q{border:1px solid rgba(168,85,247,.35); background:rgba(124,58,237,.12); border-radius:8px; padding:8px 10px; margin-top:6px; font-size:13.5px}
+  .quiz-q b{color:#E9D5FF}
+  .chat-input{
+    display:flex; align-items:center; gap:8px; padding:10px 12px 12px;
+  }
+  .chat-input .field{flex:1; background:#1F2C34; color:#8696A0; border-radius:999px; padding:11px 16px; font-size:14px}
+  .chat-input .send{width:44px;height:44px;border-radius:50%; background:#00A884; display:grid; place-items:center; color:#fff; flex:none}
+
+  /* ---------- SECTIONS ---------- */
+  section{padding:64px 0}
+  @media(min-width:900px){ section{padding:88px 0} }
+  .sec-head{max-width:640px}
+  .sec-head.center{margin:0 auto; text-align:center}
+  h2{margin:0; font-size:clamp(1.8rem,4.5vw,2.6rem); letter-spacing:-.025em; line-height:1.12; font-weight:800}
+  .sec-sub{margin:14px 0 0; color:var(--muted); font-size:1.02rem}
+  .divider{height:1px; background:linear-gradient(90deg, transparent, var(--stroke-2), transparent); max-width:1120px; margin:0 auto}
+
+  /* features */
+  .grid{display:grid; gap:14px; margin-top:40px}
+  @media(min-width:640px){ .grid{grid-template-columns:1fr 1fr} }
+  @media(min-width:1000px){ .grid{grid-template-columns:1fr 1fr 1fr} }
+  .card{
+    background:var(--panel); border:1px solid var(--stroke); border-radius:var(--radius);
+    padding:24px; transition:border-color .2s ease, background .2s ease;
+  }
+  .card:hover{border-color:rgba(168,85,247,.4); background:var(--panel-2)}
+  .icon-box{
+    width:48px;height:48px;border-radius:13px; display:grid; place-items:center;
+    background:var(--violet-soft); border:1px solid rgba(168,85,247,.3); color:#D8B4FE;
+    margin-bottom:16px;
+  }
+  .card h3{margin:0; font-size:1.12rem; font-weight:700; letter-spacing:-.01em}
+  .card p{margin:8px 0 0; color:var(--muted); font-size:.95rem; line-height:1.6}
+  .tags{display:flex; flex-wrap:wrap; gap:6px; margin-top:14px}
+  .tags span{font-size:12px; font-weight:600; color:#CFC9E3; background:rgba(255,255,255,.05); border:1px solid var(--stroke); padding:4px 9px; border-radius:999px}
+
+  /* deploy */
+  #deploy{background:linear-gradient(180deg, transparent, rgba(124,58,237,.06) 30%, rgba(124,58,237,.06) 70%, transparent)}
+  .deploy-grid{display:grid; gap:14px; margin-top:40px}
+  @media(min-width:760px){ .deploy-grid{grid-template-columns:1fr 1fr} }
+  .deploy-card{background:#10101A; border:1px solid var(--stroke); border-radius:var(--radius); padding:26px; display:flex; flex-direction:column}
+  .deploy-card .top{display:flex; align-items:center; gap:13px}
+  .deploy-card .logo{
+    width:46px;height:46px;border-radius:12px; display:grid; place-items:center; flex:none;
+    background:rgba(255,255,255,.06); border:1px solid var(--stroke-2); font-weight:800; font-size:19px;
+  }
+  .deploy-card h3{margin:0; font-size:1.2rem; font-weight:800; letter-spacing:-.01em}
+  .deploy-card .sub{font-size:13px; color:var(--muted-2); font-weight:600}
+  .deploy-card p{color:var(--muted); font-size:.95rem; margin:14px 0 0}
+  .deploy-card ol{margin:14px 0 0; padding-left:20px; color:var(--muted); font-size:.95rem}
+  .deploy-card ol li{margin:5px 0}
+  .deploy-card ol li::marker{color:var(--violet-2); font-weight:700}
+  .deploy-card .btn{margin-top:auto; padding-top:0}
+  .deploy-card .action{margin-top:20px}
+  .btn-deploy{width:100%; min-height:50px}
+  .btn-railway{background:#fff; color:#0B0D0E}
+  .btn-heroku{background:#430098; color:#fff}
+  .code{
+    margin-top:16px; background:#08080D; border:1px solid var(--stroke); border-radius:12px;
+    padding:14px 16px; font-family:"JetBrains Mono", monospace; font-size:12.8px; line-height:1.75;
+    color:#C9C3E0; overflow-x:auto; white-space:pre;
+  }
+  .code .c{color:#6E6A85}
+  .note{
+    margin-top:22px; display:flex; gap:13px; align-items:flex-start;
+    background:var(--violet-soft); border:1px solid rgba(168,85,247,.3); border-radius:16px; padding:18px 20px;
+  }
+  .note svg{flex:none; margin-top:2px; color:#D8B4FE}
+  .note p{margin:0; font-size:.97rem; color:#E4DEF5}
+  .note strong{color:#fff}
+
+  /* commands */
+  .cmd-list{margin-top:36px; display:grid; gap:10px}
+  @media(min-width:760px){ .cmd-list{grid-template-columns:1fr 1fr} }
+  .cmd{
+    display:flex; align-items:center; gap:14px; background:var(--panel); border:1px solid var(--stroke);
+    border-radius:14px; padding:14px 16px; min-height:60px;
+  }
+  .cmd code{font-family:"JetBrains Mono", monospace; font-weight:600; font-size:14.5px; color:#E9D5FF; background:rgba(124,58,237,.18); border:1px solid rgba(168,85,247,.3); padding:5px 10px; border-radius:8px; white-space:nowrap}
+  .cmd span{color:var(--muted); font-size:.93rem}
+  .cmd-note{margin-top:18px; text-align:center; color:var(--muted); font-size:.97rem}
+  .cmd-note code{font-family:"JetBrains Mono", monospace; color:#E9D5FF}
+
+  /* footer */
+  footer{border-top:1px solid var(--stroke); padding:44px 0 52px; background:var(--bg-2)}
+  .foot{display:flex; flex-direction:column; gap:22px}
+  @media(min-width:760px){ .foot{flex-direction:row; align-items:flex-start; justify-content:space-between} }
+  .foot-brand{font-weight:800; font-size:1.15rem; letter-spacing:-.01em}
+  .foot-line{margin-top:8px; color:var(--muted); font-size:.97rem; max-width:26rem}
+  .foot-links{display:flex; flex-direction:column; gap:4px}
+  .foot-links a{
+    display:inline-flex; align-items:center; gap:9px; min-height:40px; padding:6px 0;
+    text-decoration:none; font-weight:600; font-size:15px; color:#D9D4EC;
+  }
+  .foot-links a:hover{color:#fff; text-decoration:underline; text-underline-offset:4px}
+  .foot-bottom{margin-top:30px; padding-top:20px; border-top:1px solid var(--stroke); display:flex; flex-wrap:wrap; gap:8px 20px; justify-content:space-between; color:var(--muted-2); font-size:13px}
+
+  /* ---------- MARQUEE ---------- */
+  .marquee{overflow:hidden; border-top:1px solid var(--stroke); border-bottom:1px solid var(--stroke); background:rgba(124,58,237,.05); padding:15px 0; position:relative}
+  .marquee-track{display:flex; width:max-content; align-items:center}
+  .marquee-track span{font-family:"JetBrains Mono", monospace; font-size:14.5px; font-weight:600; color:#CFC9E3; white-space:nowrap; padding:0 18px}
+  .marquee-track b{color:var(--violet-2); font-weight:400}
+
+  /* ---------- PAIRING / LAUNCH STEPS ---------- */
+  .steps-flow{margin-top:44px; display:flex; flex-direction:column; gap:14px}
+  .step-card{background:#10101A; border:1px solid var(--stroke); border-radius:var(--radius); padding:26px}
+  .step-head{display:flex; align-items:center; gap:14px}
+  .step-num{
+    width:44px;height:44px;border-radius:50%; flex:none; display:grid; place-items:center;
+    background:linear-gradient(135deg, var(--violet), var(--violet-2)); color:#fff;
+    font-weight:800; font-size:18px; box-shadow:0 8px 24px rgba(124,58,237,.4);
+  }
+  .step-card h3{margin:0; font-size:1.25rem; font-weight:800; letter-spacing:-.01em}
+  .step-card .step-sub{font-size:13px; color:var(--muted-2); font-weight:700; letter-spacing:.06em}
+  .step-card>p{color:var(--muted); font-size:.97rem; margin:12px 0 0; max-width:44rem}
+  .step-card>p code, .pair-card code{font-family:"JetBrains Mono", monospace; font-size:.88em; color:#E9D5FF; background:rgba(124,58,237,.16); padding:1px 6px; border-radius:6px}
+  .pair-grid{display:grid; gap:14px; margin-top:20px}
+  @media(min-width:760px){ .pair-grid{grid-template-columns:1fr 1fr} }
+  .pair-card{background:var(--panel); border:1px solid var(--stroke-2); border-radius:16px; padding:22px}
+  .pair-card h4{margin:14px 0 0; font-size:1.08rem; font-weight:800}
+  .pair-card p{color:var(--muted); font-size:.94rem; margin:8px 0 0}
+  .pair-visual{display:flex; align-items:center; gap:16px}
+  .qr-box{background:#fff; border-radius:12px; padding:9px; width:104px; height:104px; flex:none; display:grid; place-items:center}
+  .code-box{
+    flex:1; background:#08080D; border:1px dashed rgba(168,85,247,.5); border-radius:12px;
+    padding:16px 14px; text-align:center;
+  }
+  .code-box .lbl{font-size:11.5px; font-weight:700; letter-spacing:.09em; color:var(--muted-2)}
+  .code-box .val{font-family:"JetBrains Mono", monospace; font-size:clamp(1.15rem,4.5vw,1.5rem); font-weight:600; letter-spacing:.14em; color:#E9D5FF; margin-top:5px}
+  .pair-note{
+    margin-top:18px; display:flex; gap:11px; align-items:flex-start;
+    background:rgba(37,211,102,.08); border:1px solid rgba(37,211,102,.3); border-radius:14px; padding:15px 17px;
+  }
+  .pair-note svg{flex:none; margin-top:2px; color:#4ADE80}
+  .pair-note p{margin:0; font-size:.94rem; color:#D9F2E2}
+  .pair-note strong{color:#fff}
+
+  /* ---------- SUPPORT ---------- */
+  .support-grid{display:grid; gap:14px; margin-top:40px}
+  @media(min-width:760px){ .support-grid{grid-template-columns:1fr 1fr 1fr} }
+  .support-card{
+    display:flex; flex-direction:column; gap:6px; text-decoration:none;
+    background:var(--panel); border:1px solid var(--stroke); border-radius:var(--radius); padding:24px;
+    transition:transform .25s ease, border-color .25s ease, background .25s ease, box-shadow .25s ease;
+  }
+  .support-card:hover{transform:translateY(-5px); background:var(--panel-2); box-shadow:0 18px 40px rgba(0,0,0,.35)}
+  .support-card.wa:hover{border-color:rgba(37,211,102,.55)}
+  .support-card.tg:hover{border-color:rgba(34,158,217,.55)}
+  .support-icon{width:50px;height:50px;border-radius:14px; display:grid; place-items:center; margin-bottom:10px; color:#fff}
+  .support-icon.wa{background:#128C4A}
+  .support-icon.tg{background:#1D7FB8}
+  .support-card .plat{font-size:12.5px; font-weight:700; letter-spacing:.07em; color:var(--muted-2)}
+  .support-card .handle{font-size:1.22rem; font-weight:800; letter-spacing:-.01em; color:#fff}
+  .support-card .desc{color:var(--muted); font-size:.93rem}
+  .support-card .go{margin-top:10px; font-weight:700; font-size:14px; color:#D8B4FE; display:inline-flex; align-items:center; gap:7px}
+
+  /* typing bubble */
+  .typing{display:none; align-self:flex-start; background:#1F2C34; border-radius:10px; border-top-left-radius:2px; padding:11px 13px; gap:5px; align-items:center; width:max-content}
+  .typing i{width:7px;height:7px;border-radius:50%; background:#8696A0; display:block}
+
+  /* scroll reveal base (JS adds .inview) */
+  .reveal{opacity:0; transform:translateY(26px)}
+
+  @media (prefers-reduced-motion: no-preference){
+    .rise{animation:rise .7s cubic-bezier(.2,.7,.2,1) both}
+    .rise-2{animation-delay:.12s}
+    @keyframes rise{from{opacity:0; transform:translateY(16px)} to{opacity:1; transform:none}}
+
+    /* animated gradient headline */
+    h1 .grad{background-size:220% 100%; animation:gradShift 5.5s ease-in-out infinite alternate}
+    @keyframes gradShift{from{background-position:0% 50%} to{background-position:100% 50%}}
+
+    /* drifting glow blobs */
+    .glow-a{animation:driftA 13s ease-in-out infinite}
+    .glow-b{animation:driftB 17s ease-in-out infinite}
+    @keyframes driftA{0%,100%{transform:translate(0,0) scale(1)} 50%{transform:translate(-70px,50px) scale(1.14)}}
+    @keyframes driftB{0%,100%{transform:translate(0,0) scale(1)} 50%{transform:translate(60px,-40px) scale(1.1)}}
+
+    /* pulsing live dot */
+    .badge .dot{animation:dotPulse 1.8s ease-out infinite}
+    @keyframes dotPulse{0%{box-shadow:0 0 0 0 rgba(37,211,102,.45)} 70%{box-shadow:0 0 0 9px rgba(37,211,102,0)} 100%{box-shadow:0 0 0 0 rgba(37,211,102,0)}}
+
+    /* floating phone */
+    .phone{animation:floaty 6s ease-in-out infinite}
+    @keyframes floaty{0%,100%{transform:translateY(0)} 50%{transform:translateY(-11px)}}
+
+    /* animated sound wave */
+    .wave i{transform-origin:center; animation:waveB 1.15s ease-in-out infinite}
+    .wave i:nth-child(2n){animation-delay:.14s}
+    .wave i:nth-child(3n){animation-delay:.28s}
+    .wave i:nth-child(4n){animation-delay:.42s}
+    @keyframes waveB{0%,100%{transform:scaleY(.55)} 50%{transform:scaleY(1.2)}}
+    .sticker-art{animation:stickerPulse 2.6s ease-in-out infinite}
+    @keyframes stickerPulse{0%,100%{transform:scale(1) rotate(0deg)} 50%{transform:scale(1.07) rotate(-3deg)}}
+
+    /* marquee scroll */
+    .marquee-track{animation:marquee 30s linear infinite}
+    .marquee:hover .marquee-track{animation-play-state:paused}
+    @keyframes marquee{from{transform:translateX(0)} to{transform:translateX(-50%)}}
+
+    /* typing dots */
+    .typing i{animation:typingB 1.1s ease-in-out infinite}
+    .typing i:nth-child(2){animation-delay:.16s}
+    .typing i:nth-child(3){animation-delay:.32s}
+    @keyframes typingB{0%,60%,100%{transform:translateY(0); opacity:.45} 30%{transform:translateY(-4px); opacity:1}}
+
+    /* scroll reveal motion */
+    .reveal{transition:opacity .75s cubic-bezier(.2,.7,.2,1), transform .75s cubic-bezier(.2,.7,.2,1)}
+    .reveal.inview{opacity:1; transform:none}
+
+    /* card lift handled by transitions below, icon wiggle */
+    .card .icon-box, .deploy-card .logo{transition:transform .3s ease}
+    .card:hover .icon-box{transform:scale(1.09) rotate(-4deg)}
+    .deploy-card:hover .logo{transform:scale(1.09) rotate(-4deg)}
+  }
+
+  /* hover lift + glow (all motion preferences, transform is instant-safe) */
+  .card{transition:transform .25s ease, border-color .25s ease, background .25s ease, box-shadow .25s ease}
+  .card:hover{transform:translateY(-6px); box-shadow:0 20px 44px rgba(0,0,0,.38), 0 0 0 1px rgba(168,85,247,.18), 0 10px 34px rgba(124,58,237,.16)}
+  .deploy-card{transition:transform .25s ease, border-color .25s ease, box-shadow .25s ease}
+  .deploy-card:hover{transform:translateY(-6px); border-color:rgba(168,85,247,.4); box-shadow:0 20px 44px rgba(0,0,0,.38), 0 10px 34px rgba(124,58,237,.16)}
+  .cmd{transition:transform .22s ease, border-color .22s ease, background .22s ease}
+  .cmd:hover{transform:translateY(-3px); border-color:rgba(168,85,247,.4); background:var(--panel-2)}
+  .step-card{transition:border-color .25s ease, box-shadow .25s ease}
+  .step-card:hover{border-color:rgba(168,85,247,.35); box-shadow:0 16px 38px rgba(0,0,0,.32)}
+
+  /* button shine sweep */
+  .btn{position:relative; overflow:hidden}
+  .btn::after{
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(105deg, transparent 42%, rgba(255,255,255,.35) 50%, transparent 58%);
+    transform:translateX(-130%);
+  }
+  @media (prefers-reduced-motion: no-preference){
+    .btn::after{transition:transform .65s ease}
+    .btn:hover::after{transform:translateX(130%)}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .reveal{opacity:1; transform:none}
+    .typing{display:none !important}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+  <div class="wrap">
+    <div class="hero-grid">
+      <div class="rise">
+        <span class="badge"><span class="dot"></span> Live on WhatsApp, ready to deploy</span>
+        <h1>Alphabolt<br /><span class="grad">WhatsApp Bot</span></h1>
+        <p class="tagline">Your WhatsApp, supercharged.</p>
+        <p class="lede">One bot on your own number that handles <strong>sound stickers, group games, an AI chatbot, downloads and smart contacts</strong>. Set it up once, and it works in every chat and group you are in.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#deploy">
+            Deploy your own
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/WealthFinanceT/alphabolt-whatsapp-bot" target="_blank" rel="noopener">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+            View on GitHub
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#A855F7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Runs on your own number</span>
+          <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#A855F7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Pair once, stays connected</span>
+          <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#A855F7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg> Open source</span>
+        </div>
+      </div>
+
+      <div class="rise rise-2">
+        <div class="phone" role="img" aria-label="Example WhatsApp chat showing the Alphabolt bot sending a sound sticker, running a football quiz and replying as an AI chatbot">
+          <div class="chat">
+            <div class="chat-head">
+              <div class="avatar">A</div>
+              <div>
+                <div class="name">Alphabolt Bot</div>
+                <div class="status">online</div>
+              </div>
+              <div class="icons">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              </div>
+            </div>
+            <div class="chat-body">
+              <div class="day">TODAY</div>
+
+              <div class="msg out">-soundsticker<span class="time">9:41</span></div>
+              <div class="msg in">
+                <div class="sticker-row">
+                  <div class="sticker-art">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-weight:700; font-size:13.5px">Sound sticker sent</div>
+                    <div style="color:#8696A0; font-size:12.5px">Tap any sticker to hear it</div>
+                  </div>
+                </div>
+                <span class="time">9:41</span>
+              </div>
+              <div class="msg in">
+                <div class="sticker-row">
+                  <span class="play"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+                  <div class="wave" aria-hidden="true"><i style="height:8px"></i><i style="height:16px"></i><i style="height:22px"></i><i style="height:12px"></i><i style="height:24px"></i><i style="height:14px"></i><i style="height:20px"></i><i style="height:9px"></i><i style="height:17px"></i><i style="height:11px"></i></div>
+                  <span style="color:#8696A0; font-size:12.5px">0:07</span>
+                </div>
+                <span class="time">9:41</span>
+              </div>
+
+              <div class="msg out">-quiz<span class="time">9:43</span></div>
+              <div class="msg in">
+                <div class="who">Football Quiz</div>
+                Game on. 10 questions, 10 seconds each. Type <b>join</b> to play.
+                <div class="quiz-q"><b>Q1.</b> Which club did Wayne Rooney join Manchester United from?</div>
+                <span class="time">9:43</span>
+              </div>
+              <div class="msg out">Everton<span class="time">9:43</span></div>
+              <div class="msg in">Correct. <b>+10 points</b>, plus a speed bonus. You are top of the board.<span class="time">9:43</span></div>
+
+              <div class="msg out">who wins the league this season?<span class="time">9:47</span></div>
+              <div class="msg in">
+                <span class="ai-label">_*Alphabolt:*_</span><br />
+                Honestly, it is wide open this year. The squad depth will decide it in the run in, not the first ten games.
+                <span class="time">9:47</span>
+              </div>
+              <div class="typing" id="typingBubble" aria-hidden="true"><i></i><i></i><i></i></div>
+            </div>
+            <div class="chat-input">
+              <div class="field">Message</div>
+              <div class="send"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21.85 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z"/></svg></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee-track" id="marqueeTrack">
+    <span>-help</span><b>•</b><span>-soundsticker</span><b>•</b><span>-quiz</span><b>•</b><span>-wordgame</span><b>•</b><span>-whoami</span><b>•</b><span>-mostlikely</span><b>•</b><span>-ai</span><b>•</b><span>-sticker</span><b>•</b><span>-contactsave</span><b>•</b><span>-love</span><b>•</b><span>-download</span><b>•</b><span>-remind</span><b>•</b>
+  </div>
+</div>
+
+<div class="divider"></div>
+
+<section aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="features-title">Everything your group chat needs</h2>
+      <p class="sec-sub">Sixty plus commands in one bot, grouped so anyone can find what they need from the menu.</p>
+    </div>
+    <div class="grid">
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.4-1.2 4.2-2.6 5.6-.9.9-1.4 2.1-1.4 3.4H9c0-1.3-.5-2.5-1.4-3.4C6.2 13.2 5 11.4 5 9a7 7 0 0 1 7-7Z"/><path d="M9 21h6"/></svg></div>
+        <h3>Stickers and Media</h3>
+        <p>Turn any photo or short clip into a sticker, or pull a sound sticker that plays audio the moment someone taps it.</p>
+        <div class="tags"><span>Sound stickers</span><span>Sticker maker</span><span>Steal sticker</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="11" x2="10" y2="11"/><line x1="8" y1="9" x2="8" y2="13"/><line x1="15" y1="12" x2="15.01" y2="12"/><line x1="18" y1="10" x2="18.01" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg></div>
+        <h3>Group Games</h3>
+        <p>Full games built for groups, with join phases, timers, points and all time leaderboards that keep people coming back.</p>
+        <div class="tags"><span>Football quiz</span><span>Word game</span><span>Who Am I</span><span>Most Likely To</span><span>Love calculator</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
+        <h3>AI Chatbot</h3>
+        <p>Switch it on once and the bot joins the conversation on its own. No trigger word, no command prefix, it just replies.</p>
+        <div class="tags"><span>Auto replies</span><span>Group and DM</span><span>Toggle on or off</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg></div>
+        <h3>Smart Contacts</h3>
+        <p>When someone messages you for the first time, the bot can save them straight to your Google Contacts with your tag.</p>
+        <div class="tags"><span>Google Contacts</span><span>Custom tag</span><span>Skips duplicates</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></div>
+        <h3>Downloads</h3>
+        <p>Send a link and get the media back in the chat. Handy for saving clips and posts without leaving WhatsApp.</p>
+        <div class="tags"><span>YouTube</span><span>Instagram</span><span>TikTok</span><span>And more</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3>Group Management</h3>
+        <p>Admin tools that keep groups clean and welcoming, from link control to member management and welcome messages.</p>
+        <div class="tags"><span>Admin tools</span><span>Welcome</span><span>Anti-link</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
+        <h3>Everyday Tools</h3>
+        <p>The small jobs you reach for daily, without opening another app or searching the web.</p>
+        <div class="tags"><span>Reminders</span><span>Lyrics</span><span>Dictionary</span><span>Translate</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+        <h3>One Menu, Everything</h3>
+        <p>Type <span style="font-family:'JetBrains Mono',monospace; color:#E9D5FF">-help</span> anywhere and the full menu opens, split into clear sections with a short note on what each command does.</p>
+        <div class="tags"><span>60 plus commands</span><span>Search by name</span></div>
+      </article>
+
+      <article class="card">
+        <div class="icon-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></div>
+        <h3>Your Bot, Your Rules</h3>
+        <p>Your prefix, your numbers, your settings. A private dashboard lets you pair the bot and manage it from the browser.</p>
+        <div class="tags"><span>Web dashboard</span><span>Custom prefix</span></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section id="deploy" aria-labelledby="deploy-title">
+  <div class="wrap">
+    <div class="sec-head center">
+      <h2 id="deploy-title">Launch your own in minutes</h2>
+      <p class="sec-sub">Pick where you want it to live. Every option runs the same bot from the same open source code.</p>
+    </div>
+
+    <div class="deploy-grid">
+      <article class="deploy-card">
+        <div class="top">
+          <div class="logo" style="color:#fff">R</div>
+          <div>
+            <h3>Railway</h3>
+            <div class="sub">FASTEST START</div>
+          </div>
+        </div>
+        <p>One click opens Railway with the repo and the key variables already filled in. Add your values, deploy, then pair from the dashboard.</p>
+        <div class="action">
+          <a class="btn btn-railway btn-deploy" href="https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2FWealthFinanceT%2Falphabolt-whatsapp-bot&envs=MONGODB_KEY%2CMY_NUMBER%2CBOT_NUMBER%2CPREFIX%2CSESSION_SECRET%2CADMIN_PASSWORD%2CGROQ_API_KEY&optionalEnvs=GROQ_API_KEY" target="_blank" rel="noopener">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+            Deploy on Railway
+          </a>
+        </div>
+      </article>
+
+      <article class="deploy-card">
+        <div class="top">
+          <div class="logo" style="color:#C4B5FD">H</div>
+          <div>
+            <h3>Heroku</h3>
+            <div class="sub">ONE CLICK DEPLOY</div>
+          </div>
+        </div>
+        <p>The deploy button opens Heroku with everything pre listed. Confirm the variables, let it build, then open your app to pair.</p>
+        <div class="action">
+          <a class="btn btn-heroku btn-deploy" href="https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot" target="_blank" rel="noopener">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+            Deploy to Heroku
+          </a>
+        </div>
+      </article>
+
+      <article class="deploy-card">
+        <div class="top">
+          <div class="logo" style="color:#fff">Re</div>
+          <div>
+            <h3>Render</h3>
+            <div class="sub">BLUEPRINT SETUP</div>
+          </div>
+        </div>
+        <ol>
+          <li>In Render, choose <strong style="color:#E9E5F7">New</strong>, then <strong style="color:#E9E5F7">Blueprint</strong>.</li>
+          <li>Connect the GitHub repo. Render reads the setup file for you.</li>
+          <li>Fill in the variables it asks for, then create the service.</li>
+          <li>Open your app URL and pair from the dashboard.</li>
+        </ol>
+        <div class="action">
+          <a class="btn btn-ghost btn-deploy" href="https://github.com/WealthFinanceT/alphabolt-whatsapp-bot" target="_blank" rel="noopener">Open the repo to start</a>
+        </div>
+      </article>
+
+      <article class="deploy-card">
+        <div class="top">
+          <div class="logo" style="color:#D8B4FE">&gt;_</div>
+          <div>
+            <h3>VPS</h3>
+            <div class="sub">FULL CONTROL</div>
+          </div>
+        </div>
+        <p>Run it on any server you own. Three commands and it is up.</p>
+        <div class="code"><span class="c"># clone, set your variables, start</span>
+git clone https://github.com/WealthFinanceT/alphabolt-whatsapp-bot
+cd alphabolt-whatsapp-bot
+cp .env.example .env
+docker compose up -d --build</div>
+        <div class="action">
+          <a class="btn btn-ghost btn-deploy" href="https://github.com/WealthFinanceT/alphabolt-whatsapp-bot" target="_blank" rel="noopener">Read the full guide</a>
+        </div>
+      </article>
+    </div>
+
+    <div class="steps-flow">
+      <article class="step-card">
+        <div class="step-head">
+          <div class="step-num">1</div>
+          <div>
+            <div class="step-sub">STEP ONE</div>
+            <h3>Deploy the bot</h3>
+          </div>
+        </div>
+        <p>Pick Railway, Heroku, Render or a VPS above and let it build. When it is live, open your app link. That opens the bot dashboard, and that is where pairing happens.</p>
+      </article>
+
+      <article class="step-card">
+        <div class="step-head">
+          <div class="step-num">2</div>
+          <div>
+            <div class="step-sub">STEP TWO</div>
+            <h3>Pair your number</h3>
+          </div>
+        </div>
+        <p>Before anything else works, link the bot to your WhatsApp. The dashboard gives you two ways to do it. Pick whichever is easier for you.</p>
+
+        <div class="pair-grid">
+          <div class="pair-card">
+            <div class="pair-visual">
+              <div class="qr-box" aria-hidden="true">
+                <svg width="86" height="86" viewBox="0 0 100 100" fill="#111" aria-hidden="true">
+                  <rect x="4" y="4" width="26" height="26" fill="none" stroke="#111" stroke-width="5"/><rect x="12" y="12" width="10" height="10"/>
+                  <rect x="70" y="4" width="26" height="26" fill="none" stroke="#111" stroke-width="5"/><rect x="78" y="12" width="10" height="10"/>
+                  <rect x="4" y="70" width="26" height="26" fill="none" stroke="#111" stroke-width="5"/><rect x="12" y="78" width="10" height="10"/>
+                  <rect x="40" y="6" width="8" height="8"/><rect x="54" y="6" width="8" height="8"/><rect x="40" y="20" width="8" height="8"/>
+                  <rect x="6" y="40" width="8" height="8"/><rect x="20" y="40" width="8" height="8"/><rect x="34" y="40" width="8" height="8"/><rect x="62" y="40" width="8" height="8"/><rect x="82" y="40" width="8" height="8"/>
+                  <rect x="48" y="48" width="10" height="10"/><rect x="70" y="52" width="8" height="8"/><rect x="86" y="56" width="8" height="8"/>
+                  <rect x="40" y="66" width="8" height="8"/><rect x="56" y="70" width="8" height="8"/><rect x="72" y="72" width="8" height="8"/><rect x="86" y="82" width="8" height="8"/><rect x="48" y="84" width="8" height="8"/><rect x="66" y="88" width="8" height="8"/>
+                </svg>
+              </div>
+              <div>
+                <div style="font-weight:800; font-size:15px">Option A</div>
+                <div style="color:var(--muted-2); font-size:13px; font-weight:600">Best on a second screen</div>
+              </div>
+            </div>
+            <h4>QR code</h4>
+            <p>Open the QR page on your dashboard and scan it: WhatsApp, then <strong style="color:#E9E5F7">Settings</strong>, then <strong style="color:#E9E5F7">Linked Devices</strong>, then <strong style="color:#E9E5F7">Link a Device</strong>. Point your camera at the code and you are connected.</p>
+          </div>
+
+          <div class="pair-card">
+            <div class="code-box" aria-hidden="true">
+              <div class="lbl">YOUR PAIRING CODE LOOKS LIKE THIS</div>
+              <div class="val">X7K2-9PQ4</div>
+            </div>
+            <h4>Number code</h4>
+            <p>Enter your WhatsApp number in the pairing section to get a code, then WhatsApp, then <strong style="color:#E9E5F7">Settings</strong>, then <strong style="color:#E9E5F7">Linked Devices</strong>, then <strong style="color:#E9E5F7">Link a Device</strong>, then <strong style="color:#E9E5F7">Link with phone number instead</strong>, and type the code.</p>
+          </div>
+        </div>
+
+        <div class="pair-note">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <p><strong>Pair once, that is it.</strong> Your session lives in MongoDB, so it survives restarts and redeploys. You only pair again if you log the device out of WhatsApp yourself.</p>
+        </div>
+      </article>
+
+      <article class="step-card">
+        <div class="step-head">
+          <div class="step-num">3</div>
+          <div>
+            <div class="step-sub">STEP THREE</div>
+            <h3>Send <span style="font-family:'JetBrains Mono',monospace; font-size:.92em">-help</span></h3>
+          </div>
+        </div>
+        <p>Open any chat and send <code>-help</code>. The full menu opens with every command and what it does. From there, try <code>-soundsticker</code>, start a <code>-quiz</code> in a group, or switch the chatbot on and just talk.</p>
+      </article>
+    </div>
+
+    <div class="note">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+      <p><strong>Before you deploy:</strong> you need a free MongoDB Atlas cluster and 6 variables (your numbers, prefix, session secret, admin password and the database key). Pair once from the dashboard with a code in WhatsApp Linked Devices. Your session is stored in the database, so it survives every redeploy. The bot needs to stay awake to stay connected.</p>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section aria-labelledby="commands-title">
+  <div class="wrap">
+    <div class="sec-head center">
+      <h2 id="commands-title">Start with these</h2>
+      <p class="sec-sub">A small taste of the menu. Every command starts with your prefix.</p>
+    </div>
+    <div class="cmd-list">
+      <div class="cmd"><code>-help</code><span>Open the full menu, or get details on any single command</span></div>
+      <div class="cmd"><code>-soundsticker</code><span>Send a sticker that plays a sound when tapped</span></div>
+      <div class="cmd"><code>-quiz</code><span>Start a football quiz game in your group</span></div>
+      <div class="cmd"><code>-wordgame</code><span>Start the word game, last player standing wins</span></div>
+      <div class="cmd"><code>-whoami</code><span>Guess the person from three clues, fastest wins</span></div>
+      <div class="cmd"><code>-ai</code><span>Talk to the chatbot, or switch on auto replies and just chat</span></div>
+    </div>
+    <p class="cmd-note">That is only the start. Send <code>-help</code> in any chat to see everything the bot can do.</p>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section id="support" aria-labelledby="support-title">
+  <div class="wrap">
+    <div class="sec-head center">
+      <h2 id="support-title">Need help? Talk to Alphabolt</h2>
+      <p class="sec-sub">Stuck on a deploy, pairing, or a command? Reach out directly. Fastest replies on WhatsApp.</p>
+    </div>
+    <div class="support-grid">
+      <a class="support-card wa" href="https://wa.me/2347065552478" target="_blank" rel="noopener">
+        <div class="support-icon wa"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
+        <span class="plat">WHATSAPP</span>
+        <span class="handle">+234 706 555 2478</span>
+        <span class="desc">Message Alphabolt on WhatsApp for bot support and setup help.</span>
+        <span class="go">Chat now <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+      </a>
+      <a class="support-card tg" href="https://t.me/alphaboltarts" target="_blank" rel="noopener">
+        <div class="support-icon tg"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></div>
+        <span class="plat">TELEGRAM</span>
+        <span class="handle">@alphaboltarts</span>
+        <span class="desc">Reach Alphabolt on Telegram for support, questions and feedback.</span>
+        <span class="go">Message now <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+      </a>
+      <a class="support-card tg" href="https://t.me/alphaboltt" target="_blank" rel="noopener">
+        <div class="support-icon tg"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></div>
+        <span class="plat">TELEGRAM</span>
+        <span class="handle">@alphaboltt</span>
+        <span class="desc">Also on Telegram as @alphaboltt. Either handle reaches Alphabolt.</span>
+        <span class="go">Message now <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div>
+        <div class="foot-brand">Alphabolt WhatsApp Bot</div>
+        <p class="foot-line">Made by Alphabolt. Owned by Alphabolt. Run by Alphabolt.</p>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="https://wa.me/2347065552478" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          WhatsApp: +234 706 555 2478
+        </a>
+        <a href="https://t.me/alphaboltarts" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+          Telegram: @alphaboltarts
+        </a>
+        <a href="https://t.me/alphaboltt" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+          Telegram: @alphaboltt
+        </a>
+        <a href="https://github.com/WealthFinanceT/alphabolt-whatsapp-bot" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          GitHub repository
+        </a>
+        <a href="https://buymeamalt.com/@alphabolt" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+          Support Alphabolt
+        </a>
+        <a href="#deploy">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>
+          Deploy your own
+        </a>
+      </nav>
+    </div>
+    <div class="foot-bottom">
+      <span>Alphabolt WhatsApp Bot. Open source, yours to run.</span>
+      <span>Prefix <span style="font-family:'JetBrains Mono',monospace">-</span> by default, change it any time.</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* duplicate marquee content for a seamless loop */
+  var track = document.getElementById("marqueeTrack");
+  if (track) { track.innerHTML += track.innerHTML; }
+
+  /* scroll reveal with stagger */
+  var revealEls = document.querySelectorAll(".card, .deploy-card, .cmd, .sec-head, .note, .step-card, .support-card, .pair-card");
+  revealEls.forEach(function (el, i) {
+    el.classList.add("reveal");
+    el.style.transitionDelay = ((i % 3) * 90) + "ms";
+  });
+  if (reduceMotion || !("IntersectionObserver" in window)) {
+    revealEls.forEach(function (el) { el.classList.add("inview"); el.style.transitionDelay = "0ms"; });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("inview");
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+    revealEls.forEach(function (el) { io.observe(el); });
+    /* safety: never leave content hidden */
+    setTimeout(function () {
+      revealEls.forEach(function (el) { el.classList.add("inview"); });
+    }, 3500);
+  }
+
+  /* chat mockup: messages animate in one by one, with typing dots, on a loop */
+  if (reduceMotion) { return; }
+  var msgs = Array.prototype.slice.call(document.querySelectorAll(".chat-body .msg"));
+  var typing = document.getElementById("typingBubble");
+  if (!msgs.length || !typing) { return; }
+
+  function showMsg(el) {
+    el.style.transition = "opacity .45s ease, transform .45s ease";
+    el.style.opacity = "1";
+    el.style.transform = "none";
+  }
+  function playChat() {
+    msgs.forEach(function (m) {
+      m.style.transition = "none";
+      m.style.opacity = "0";
+      m.style.transform = "translateY(10px) scale(.97)";
+    });
+    typing.style.display = "none";
+    var i = 0;
+    function next() {
+      if (i >= msgs.length) {
+        setTimeout(playChat, 7000);
+        return;
+      }
+      var msg = msgs[i];
+      if (msg.classList.contains("in")) {
+        typing.style.display = "flex";
+        setTimeout(function () {
+          typing.style.display = "none";
+          showMsg(msg);
+          i++;
+          setTimeout(next, 600);
+        }, 700);
+      } else {
+        showMsg(msg);
+        i++;
+        setTimeout(next, 600);
+      }
+    }
+    setTimeout(next, 500);
+  }
+  setTimeout(playChat, 900);
+})();
+</script>
+</body>
+</html>
