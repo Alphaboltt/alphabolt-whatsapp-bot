@@ -37,17 +37,72 @@ const normalize = (text) =>
     .trim()
     .replace(/^the /, "");
 
-// Partial answers count (surname only, short club name) but spelling must be right.
-// Numbers must match exactly. No typo tolerance.
+// Abbreviations fans actually type (Alphabolt, 2026-12-03): CR7, LM10, Man Utd,
+// Man U, Westham and the like must count. Keys and values are in normalize() form.
+const ALIASES = {
+  // Players
+  cr7: "cristiano ronaldo",
+  lm10: "lionel messi",
+  leo: "lionel messi",
+  kdb: "kevin de bruyne",
+  vvd: "virgil van dijk",
+  taa: "trent alexander arnold",
+  sonny: "son heung min",
+  lewy: "robert lewandowski",
+  // Clubs
+  "man utd": "manchester united",
+  "man u": "manchester united",
+  "man united": "manchester united",
+  manutd: "manchester united",
+  mufc: "manchester united",
+  "man city": "manchester city",
+  mancity: "manchester city",
+  mcfc: "manchester city",
+  westham: "west ham united",
+  hammers: "west ham united",
+  spurs: "tottenham hotspur",
+  psg: "paris saint germain",
+  barca: "barcelona",
+  bvb: "borussia dortmund",
+  wolves: "wolverhampton wanderers",
+  gunners: "arsenal",
+  magpies: "newcastle united",
+  toon: "newcastle united",
+  toffees: "everton",
+  villans: "aston villa",
+  seagulls: "brighton",
+  saints: "southampton",
+  foxes: "leicester city",
+  cherries: "bournemouth",
+  bees: "brentford",
+  // Competitions
+  epl: "premier league",
+  ucl: "champions league",
+  uel: "europa league",
+};
+
+const spaceless = (s) => s.replace(/ /g, "");
+
+// Partial answers count (surname only, short club name), abbreviations count
+// (see ALIASES), and joined-up typing counts ("westham" for West Ham United).
+// Spelling must still be right. Numbers must match exactly. No typo tolerance.
 const isCorrectAnswer = (given, answers) => {
   if (!given) return false;
-  for (const ans of answers) {
-    const a = normalize(ans);
-    if (!a) continue;
-    if (given === a) return true;
-    if (/^[0-9 ]+$/.test(a)) continue; // numeric answers: exact only
-    if (given.length >= 3 && ` ${a} `.includes(` ${given} `)) return true; // e.g. "rooney" for "wayne rooney"
-    if (a.length >= 3 && ` ${given} `.includes(` ${a} `)) return true; // e.g. "it is rooney"
+  const variants = ALIASES[given] ? [given, ALIASES[given]] : [given];
+  for (const g of variants) {
+    for (const ans of answers) {
+      const a = normalize(ans);
+      if (!a) continue;
+      if (g === a) return true;
+      if (/^[0-9 ]+$/.test(a)) continue; // numeric answers: exact only
+      if (g.length >= 3 && ` ${a} `.includes(` ${g} `)) return true; // e.g. "rooney" for "wayne rooney"
+      if (a.length >= 3 && ` ${g} `.includes(` ${a} `)) return true; // e.g. "it is rooney"
+      // Space-insensitive prefix: "westham" -> "west ham united", "atleti" -> "atletico madrid"
+      const gs = spaceless(g);
+      const as = spaceless(a);
+      if (gs.length >= 3 && as.startsWith(gs)) return true;
+      if (as.length >= 3 && gs.startsWith(as)) return true;
+    }
   }
   return false;
 };
@@ -327,4 +382,4 @@ const handleQuizAnswer = async (sock, msg) => {
   }
 };
 
-export { startQuiz, stopQuiz, isQuizActive, getQuizStarter, handleQuizAnswer };
+export { startQuiz, stopQuiz, isQuizActive, getQuizStarter, handleQuizAnswer, isCorrectAnswer, normalize };
