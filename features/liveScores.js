@@ -424,10 +424,10 @@ const findHighlights = async (match) => {
     // teams never gets posted by mistake.
     const recent = usable.filter((v) => /minute|hour/i.test(v.ago || ""));
     const pool = recent.length ? recent : usable;
-    const scoreStrs = [
-      `${match.homeScore}-${match.awayScore}`,
-      `${match.homeScore} - ${match.awayScore}`,
-    ];
+    const hasScores = match.homeScore !== "" && match.homeScore != null;
+    const scoreStrs = hasScores
+      ? [`${match.homeScore}-${match.awayScore}`, `${match.homeScore} - ${match.awayScore}`]
+      : [];
     const hasScore = (v) => scoreStrs.some((s) => (v.title || "").includes(s));
     const isTrusted = (v) =>
       TRUSTED_CHANNELS.some((ch) => (v.author?.name || "").toLowerCase().includes(ch));
