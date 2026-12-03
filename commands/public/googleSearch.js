@@ -1,11 +1,57 @@
 import axios from "axios";
 import { askHeavy } from "../../utils/chat.js";
 
-const GOOGLE_API_KEY_SEARCH = process.env.GOOGLE_API_KEY_SEARCH || "";
-const SEARCH_ENGINE_KEY = process.env.SEARCH_ENGINE_KEY || "";
-
-const baseURL = "https://www.googleapis.com/customsearch/v1";
 const maxResults = 5; // Limiting to 5 results for better readability
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+// Web search via Bing HTML results. The Google Custom Search API route is
+// dead for new engines: Google deprecated "search the entire web" for new
+// Programmable Search Engines (Jan 2026), so a new cx can only search up to
+// 50 named domains. A Google API key + engine were created 2026-12-03 and
+// are stored in .env, but whole-web search runs on Bing. DuckDuckGo blocks
+// this server's IP with an anomaly page.
+const cleanText = (s) =>
+  (s || "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .trim();
+
+// Bing wraps result links in bing.com/ck/a redirects; the real URL is the
+// base64url-encoded "u" parameter (prefixed with "a1").
+const decodeBingLink = (url) => {
+  try {
+    const u = new URL(url.replace(/&amp;/g, "&")).searchParams.get("u");
+    if (u && u.startsWith("a1")) return Buffer.from(u.slice(2), "base64url").toString("utf8");
+  } catch {}
+  return url;
+};
+
+const fetchSearchResults = async (query) => {
+  const { data } = await axios.get(
+    `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10`,
+    { timeout: 15000, headers: { "User-Agent": UA } },
+  );
+  const results = [];
+  for (const m of String(data).matchAll(/<li class="b_algo"[\s\S]*?<\/li>/g)) {
+    const block = m[0];
+    const a = block.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const p = block.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+    results.push({
+      title: cleanText(a[2]),
+      link: decodeBingLink(a[1]),
+      snippet: cleanText(p?.[1] || ""),
+    });
+    if (results.length >= maxResults) break;
+  }
+  return results;
+};
 
 const ANSWER_SYSTEM = `Answer the user's query in 1-3 short sentences using ONLY the search results given. If they don't contain the answer, reply exactly: NO_ANSWER. Plain text, no markdown.`;
 
@@ -30,15 +76,6 @@ const answerFromResults = async (query, results) => {
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, evv, extendedMessageOriginal } = msgInfoObj;
 
-  // Check if API keys are missing
-  if (!GOOGLE_API_KEY_SEARCH || !SEARCH_ENGINE_KEY) {
-    return sendMessageWTyping(
-      from,
-      { text: "```Google API Key or Search Engine Key is Missing```" },
-      { quoted: msg },
-    );
-  }
-
   // Check if there's no query provided
   if (!args[0] && !extendedMessageOriginal) {
     return sendMessageWTyping(from, { text: "```Enter Word to Search```" }, { quoted: msg });
@@ -50,16 +87,8 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   if (!searchQuery)
     return sendMessageWTyping(from, { text: "```Enter Word to Search```" }, { quoted: msg });
 
-  // Construct URL for Google Custom Search API
-  const urlToSearch = `${baseURL}?key=${GOOGLE_API_KEY_SEARCH}&cx=${SEARCH_ENGINE_KEY}&q=${encodeURIComponent(
-    searchQuery,
-  )}`;
-
   try {
-    const response = await axios.get(urlToSearch, { timeout: 8000 });
-
-    // Extract search results
-    const searchResults = response.data?.items?.slice(0, maxResults); // Limiting results to 'maxResults'
+    const searchResults = await fetchSearchResults(searchQuery);
 
     if (searchResults && searchResults.length > 0) {
       // Format and prepare message to send
@@ -74,14 +103,14 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       sendMessageWTyping(from, { text: "```No Results Found```" }, { quoted: msg });
     }
   } catch (error) {
-    console.error("Error during Google search:", error);
+    console.error("Error during web search:", error.message);
     sendMessageWTyping(from, { text: "```Error occurred while searching```" }, { quoted: msg });
   }
 };
 
 export default () => ({
   cmd: ["search", "gs"],
-  desc: "Search Google and show the top results.",
+  desc: "Search the web and show the top results.",
   usage: "search | gs <query>",
   handler,
 });

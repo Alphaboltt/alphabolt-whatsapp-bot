@@ -1,28 +1,29 @@
-import dotenv from "dotenv";
-dotenv.config();
-
-const GOOGLE_API_KEY_SEARCH = process.env.GOOGLE_API_KEY_SEARCH || "";
-const SEARCH_ENGINE_KEY = process.env.SEARCH_ENGINE_KEY || "";
-
 import axios from "axios";
 import { getGroupData } from "../../../db/groupData.js";
 import { fetchImageBuffer } from "../../../utils/safeFetch.js";
 
-const baseURL = "https://www.googleapis.com/customsearch/v1";
-const googleapis = `?key=${GOOGLE_API_KEY_SEARCH}`;
-const searchEngineKey = `&cx=${SEARCH_ENGINE_KEY}`;
-const searchType = "&searchType=image";
-const defQuery = "&q=";
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+// Image search via Bing Images. The Google Custom Search route is dead for
+// new engines (Google deprecated whole-web search for new Programmable
+// Search Engines, Jan 2026); DuckDuckGo blocks this server's IP. Bing image
+// results carry the direct image URL in each result's murl field.
+const fetchImageLinks = async (query) => {
+  const { data } = await axios.get(
+    `https://www.bing.com/images/search?q=${encodeURIComponent(query)}&first=1`,
+    { timeout: 15000, headers: { "User-Agent": UA } },
+  );
+  const links = [];
+  for (const m of String(data).matchAll(/murl&quot;:&quot;(.*?)&quot;/g)) {
+    links.push(m[1].replace(/&amp;/g, "&"));
+    if (links.length >= 10) break;
+  }
+  return links;
+};
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, evv, extendedMessageOriginal } = msgInfoObj;
-
-  if (!GOOGLE_API_KEY_SEARCH || !SEARCH_ENGINE_KEY)
-    return sendMessageWTyping(
-      from,
-      { text: "```Google API Key or Search Engine Key is Missing```" },
-      { quoted: msg },
-    );
 
   const data = await getGroupData(from);
 
@@ -38,18 +39,13 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return sendMessageWTyping(from, { text: "```Enter Word to Search```" }, { quoted: msg });
   }
 
-  // Never log this URL (it contains the API key, and logs are streamed to the dashboard);
-  // encode the query so user text can't inject extra API parameters.
-  const urlToSearch = `${baseURL}${googleapis}${searchEngineKey}${searchType}${defQuery}${encodeURIComponent(evv)}`;
-
-  await axios(urlToSearch, { timeout: 8000 })
-    .then(async (res) => {
-      const links = res?.data?.items?.map((ele) => ele.link);
-      sendImage(links, from, msg, { args, sendMessageWTyping });
-    })
-    .catch(() => {
-      sendMessageWTyping(from, { text: "Error while fetching data" }, { quoted: msg });
-    });
+  try {
+    const links = await fetchImageLinks(evv);
+    sendImage(links, from, msg, { args, sendMessageWTyping });
+  } catch (err) {
+    console.error("image search error:", err.message);
+    sendMessageWTyping(from, { text: "Error while fetching data" }, { quoted: msg });
+  }
 };
 
 const MAX_TRIES = 3;
