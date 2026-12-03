@@ -1,0 +1,24 @@
+[Unit]
+Description=WhatsApp Bot MultiDevice (Baileys)
+After=network.target mongod-wa.service
+Requires=mongod-wa.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/whatsapp-bot-multidevice
+Environment=https_proxy=http://hatch-egress-proxy:3128
+Environment=HTTPS_PROXY=http://hatch-egress-proxy:3128
+# The egress proxy TLS-intercepts some hosts (BBC, Sky, Google News) with its
+# own CA (hatch-egress-ca.crt, in the system bundle). Bun fetch needs the
+# system bundle pointed out or those fetches fail (found 2026-12-03).
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+Environment=NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+Environment=HOME=/home/hatch
+Environment=TMPDIR=/home/hatch/workspace/whatsapp-bot-multidevice/tmp
+Environment=PATH=/opt/hatch-image/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/hatch-image/bin/bun index.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

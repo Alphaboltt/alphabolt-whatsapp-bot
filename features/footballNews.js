@@ -1,23 +1,65 @@
-// Daily football news for groups (Alphabolt, 2026-12-03).
-// Posts a short headline digest every morning at 8:00am WAT to groups that
-// turned it on (-toggle news on). Anyone can also pull headlines anytime
-// with -news. Sources: BBC Sport, Sky Sports and ESPN football RSS feeds.
+// Football news for groups (Alphabolt, 2026-12-03; v2 same day).
+// v1 was a single 8:00am digest. Alphabolt asked for news dropping through
+// the day, including from Fabrizio Romano, David Ornstein and Ben Jacobs.
+// Their home is X, which blocks bots (tested), so their stories come via
+// Google News RSS searches for their names (aggregates everything quoting
+// them). Polls every 30 minutes, 7am-11pm WAT, posts only NEW headlines
+// (seen-set persisted on disk so restarts never repost) to groups that
+// turned it on (-toggle news on). -fnews pulls the latest anytime.
 
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
+
+const GNEWS = (q) =>
+  `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
 
 const FEEDS = [
   { name: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/football/rss.xml" },
   { name: "Sky Sports", url: "https://www.skysports.com/rss/11095" },
   { name: "ESPN", url: "https://www.espn.com/espn/rss/soccer/news" },
+  { name: "Fabrizio Romano", journalist: "Fabrizio Romano", url: GNEWS('"Fabrizio Romano"') },
+  { name: "David Ornstein", journalist: "David Ornstein", url: GNEWS('"David Ornstein"') },
+  { name: "Ben Jacobs", journalist: "Ben Jacobs", url: GNEWS('"Ben Jacobs" transfer') },
 ];
 
-const SEND_HOUR_WAT = 8; // 8:00am Africa/Lagos
+const POLL_MS = 30 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
+const ACTIVE_FROM_WAT = 7; // 7:00am
+const ACTIVE_UNTIL_WAT = 23; // 11:00pm
+const MAX_PER_POST = 5;
+const MAX_AGE_MS = 24 * 60 * 60_000;
+const SEEN_CAP = 1000;
+
+const SEEN_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "news-seen.json");
 
 let started = false;
-let sending = false;
-let lastSentDay = "";
+let polling = false;
+let seeded = false;
+let seenKeys = new Set();
+
+const loadSeen = () => {
+  try {
+    const arr = JSON.parse(fs.readFileSync(SEEN_FILE, "utf8"));
+    if (Array.isArray(arr)) seenKeys = new Set(arr);
+  } catch {
+    seenKeys = new Set();
+  }
+};
+
+const saveSeen = () => {
+  try {
+    fs.mkdirSync(path.dirname(SEEN_FILE), { recursive: true });
+    const arr = [...seenKeys].slice(-SEEN_CAP);
+    const tmp = `${SEEN_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(arr));
+    fs.renameSync(tmp, SEEN_FILE);
+  } catch (err) {
+    console.error("[footballNews] seen save failed:", err.message);
+  }
+};
 
 const decodeEntities = (s) =>
   (s || "")
@@ -27,49 +69,115 @@ const decodeEntities = (s) =>
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(parseInt(n, 10)))
     .replace(/<[^>]+>/g, "")
     .trim();
 
-const parseRss = (xml, source) => {
+const parseRss = (xml, feed) => {
   const items = [];
   const blocks = xml.match(/<item[\s>][\s\S]*?<\/item>/g) || [];
   for (const block of blocks) {
-    const title = decodeEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
+    let title = decodeEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
     const link = decodeEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1]);
     const pub = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]?.trim();
-    if (title && link) items.push({ title, link, source, time: pub ? Date.parse(pub) || 0 : 0 });
+    if (!title || !link) continue;
+    // Google News titles end with " - Outlet Name" (hyphen or en dash); drop it
+    if (feed.journalist) title = title.replace(/\s+[-–—]\s+[^-–—]+$/, "").trim();
+    items.push({
+      title,
+      link,
+      source: feed.name,
+      journalist: feed.journalist || "",
+      time: pub ? Date.parse(pub) || 0 : 0,
+    });
   }
   return items;
 };
 
-const fetchFeed = async (feed) => {
-  const res = await fetch(feed.url, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; AlphaboltBot/1.0)" },
-  });
-  if (!res.ok) throw new Error(`${feed.name} HTTP ${res.status}`);
-  return parseRss(await res.text(), feed.name);
+// Feeds are fetched with curl as a subprocess: Bun fetch inside the
+// long-running bot process times out on BBC/Sky/Google News through the
+// egress proxy (ESPN/Flashscore work; standalone Bun fetch works — process
+// state issue, root cause unknown). curl is reliable here (system CA store
+// trusts the proxy CA), so news goes through it. Found 2026-12-03.
+const fetchFeedCurl = async (feed) => {
+  const proc = Bun.spawn(
+    [
+      "curl", "-s", "-L", "--max-time", "20",
+      "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      feed.url,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const text = await new Response(proc.stdout).text();
+  const code = await proc.exited;
+  if (code !== 0 || !text) throw new Error(`${feed.name} curl exit ${code}`);
+  return parseRss(text, feed);
 };
 
-const getNewsItems = async (limit = 6) => {
-  const all = [];
-  for (const feed of FEEDS) {
-    try {
-      all.push(...(await fetchFeed(feed)));
-    } catch (err) {
-      console.error(`[footballNews] ${feed.name} failed:`, err.message);
-    }
+const fetchFeedBun = async (feed) => {
+  const res = await fetch(feed.url, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+  });
+  if (!res.ok) throw new Error(`${feed.name} HTTP ${res.status}`);
+  return parseRss(await res.text(), feed);
+};
+
+// curl first (reliable for BBC/Sky/Google News in-process), Bun fetch as
+// fallback (ESPN's feed returns empty to curl but works via fetch).
+const fetchFeedOnce = async (feed) => {
+  try {
+    return await fetchFeedCurl(feed);
+  } catch {
+    return fetchFeedBun(feed);
   }
+};
+
+// The egress proxy throttles bursts (bot startup fires many fetches at
+// once), so retry each feed once after a short pause.
+const fetchFeed = async (feed) => {
+  try {
+    return await fetchFeedOnce(feed);
+  } catch (err) {
+    await new Promise((r) => setTimeout(r, 3_000));
+    return fetchFeedOnce(feed);
+  }
+};
+
+const titleKey = (title) => title.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const fetchAllItems = async () => {
+  const results = await Promise.allSettled(FEEDS.map((feed) => fetchFeed(feed)));
+  const all = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") all.push(...r.value);
+    else console.error(`[footballNews] ${FEEDS[i].name} failed:`, r.reason?.message || r.reason);
+  });
   const seen = new Set();
   const unique = [];
   for (const item of all.sort((a, b) => b.time - a.time)) {
-    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = titleKey(item.title);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(item);
   }
-  return unique.slice(0, limit);
+  return unique;
 };
+
+const getNewsItems = async (limit = 6) => (await fetchAllItems()).slice(0, limit);
+
+const formatItems = (items) =>
+  items
+    .map((it, i) => {
+      const head = it.journalist
+        ? `🗞 *${it.journalist}:* ${it.title}`
+        : `${i + 1}. *${it.title}* (${it.source})`;
+      return `${head}\n${it.link}`;
+    })
+    .join("\n\n");
 
 const getNewsText = async (limit = 6) => {
   const items = await getNewsItems(limit);
@@ -80,63 +188,70 @@ const getNewsText = async (limit = 6) => {
     day: "numeric",
     month: "short",
   }).format(new Date());
-  const lines = items.map((it, i) => `${i + 1}. *${it.title}*\n${it.link}`);
-  return `📰 *Football News* — ${today}\n━━━━━━━━━━━━━━━━\n${lines.join("\n\n")}`;
+  return `📰 *Football News* — ${today}\n━━━━━━━━━━━━━━━━\n${formatItems(items)}`;
 };
 
-const watNow = () => {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Lagos",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const get = (t) => parts.find((p) => p.type === t)?.value || "";
-  return {
-    hour: parseInt(get("hour"), 10),
-    minute: parseInt(get("minute"), 10),
-    day: `${get("year")}-${get("month")}-${get("day")}`,
-  };
-};
+const watHour = () =>
+  parseInt(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", hour12: false }).format(new Date()),
+    10,
+  );
 
-const sendDailyNews = async () => {
-  if (sending) return;
-  const { hour, minute, day } = watNow();
-  if (hour !== SEND_HOUR_WAT || minute > 1 || lastSentDay === day) return;
-
-  const sock = getSock();
-  if (!sock?.user) return; // bot not ready; next tick within the minute window may still catch it
-
-  sending = true;
+const pollNews = async () => {
+  if (polling) return;
+  polling = true;
   try {
-    const docs = await group.find({ isNewsOn: true }, { projection: { _id: 1 } }).toArray();
-    if (!docs.length) {
-      lastSentDay = day;
+    const items = await fetchAllItems();
+    if (!items.length) return;
+
+    const cutoff = Date.now() - MAX_AGE_MS;
+    const fresh = items.filter((it) => it.time >= cutoff);
+
+    if (!seeded) {
+      // First poll after start: mark everything seen, post nothing, so a
+      // restart never floods groups with backlog.
+      for (const it of fresh) seenKeys.add(titleKey(it.title));
+      saveSeen();
+      seeded = true;
+      console.log(`[footballNews] seeded ${fresh.length} headlines silently`);
       return;
     }
-    const text = await getNewsText(6);
+
+    const news = fresh.filter((it) => !seenKeys.has(titleKey(it.title)));
+    if (!news.length) return;
+    for (const it of news) seenKeys.add(titleKey(it.title));
+    saveSeen();
+
+    const hour = watHour();
+    if (hour < ACTIVE_FROM_WAT || hour >= ACTIVE_UNTIL_WAT) return; // quiet hours: marked seen, no post
+
+    const sock = getSock();
+    if (!sock?.user) return;
+    const docs = await group.find({ isNewsOn: true }, { projection: { _id: 1 } }).toArray();
+    if (!docs.length) return;
+
+    const text = `📰 *Football News*\n━━━━━━━━━━━━━━━━\n${formatItems(news.slice(0, MAX_PER_POST))}`;
     for (const d of docs) {
       await sock.sendMessage(d._id, { text }).catch((e) =>
         console.error("[footballNews send]", e.message),
       );
     }
-    lastSentDay = day;
-    console.log(`[footballNews] daily news sent to ${docs.length} group(s)`);
+    console.log(`[footballNews] posted ${Math.min(news.length, MAX_PER_POST)} new headline(s) to ${docs.length} group(s)`);
   } catch (err) {
     console.error("[footballNews]", err.message);
   } finally {
-    sending = false;
+    polling = false;
   }
 };
 
 const startFootballNews = () => {
   if (started) return;
   started = true;
-  setInterval(sendDailyNews, 60_000).unref();
-  console.log("[footballNews] daily news scheduler started (8:00am WAT)");
+  loadSeen();
+  // Delay the first poll so it does not fight the bot's startup fetch burst
+  setTimeout(() => pollNews().catch((e) => console.error("[footballNews] seed failed:", e.message)), 45_000).unref();
+  setInterval(pollNews, POLL_MS).unref();
+  console.log("[footballNews] news watcher started (every 30 min, 7am-11pm WAT)");
 };
 
 export { startFootballNews, getNewsText, getNewsItems };

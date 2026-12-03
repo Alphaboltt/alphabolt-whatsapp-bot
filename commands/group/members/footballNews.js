@@ -7,7 +7,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     const text =
       `📰 *Football News*\n━━━━━━━━━━━━━━━━\n` +
       `${prefix}fnews — latest football headlines right now.\n\n` +
-      `Want headlines in this group every morning at 8:00am? Turn on the daily digest:\n` +
+      `Want headlines dropping in this group through the day (BBC, Sky, ESPN, Fabrizio Romano, David Ornstein, Ben Jacobs)? Turn it on:\n` +
       `${prefix}toggle news on`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
@@ -18,7 +18,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["fnews", "footballnews", "footynews"],
-  desc: "Latest football headlines. Daily 8am digest per group with -toggle news on.",
+  desc: "Latest football headlines (BBC, Sky, ESPN, Fabrizio Romano, David Ornstein, Ben Jacobs). Automatic drops through the day per group with -toggle news on.",
   usage: "fnews [help]",
   handler,
 });
