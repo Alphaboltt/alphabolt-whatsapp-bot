@@ -399,6 +399,24 @@ const titleHasTeam = (title, full, short) =>
   title.includes(normName(full)) ||
   title.includes((short || "").toLowerCase());
 
+// yt-search "ago" strings look like "5m ago", "11h ago", "3 days ago", ...
+const parseAgoMinutes = (ago) => {
+  const s = (ago || "").toLowerCase();
+  if (/just now/.test(s)) return 0;
+  const num = (re) => {
+    const m = s.match(re);
+    return m ? parseInt(m[1], 10) : null;
+  };
+  let n;
+  if ((n = num(/(\d+)\s*(?:y|year)/)) != null) return n * 525600;
+  if ((n = num(/(\d+)\s*(?:mo|month)/)) != null) return n * 43200;
+  if ((n = num(/(\d+)\s*(?:w|week)/)) != null) return n * 10080;
+  if ((n = num(/(\d+)\s*(?:d|day)/)) != null) return n * 1440;
+  if ((n = num(/(\d+)\s*(?:h|hour)/)) != null) return n * 60;
+  if ((n = num(/(\d+)\s*(?:m|min)/)) != null) return n;
+  return Infinity;
+};
+
 const findHighlights = async (match) => {
   const queries = [
     `${match.homeFull} vs ${match.awayFull} highlights`,
@@ -420,9 +438,9 @@ const findHighlights = async (match) => {
       );
     });
     if (!usable.length) continue;
-    // Prefer uploads from the last few hours so an old meeting of the same
+    // Prefer uploads from the last day so an old meeting of the same
     // teams never gets posted by mistake.
-    const recent = usable.filter((v) => /minute|hour/i.test(v.ago || ""));
+    const recent = usable.filter((v) => parseAgoMinutes(v.ago) <= 1440);
     const pool = recent.length ? recent : usable;
     const hasScores = match.homeScore !== "" && match.homeScore != null;
     const scoreStrs = hasScores
@@ -477,6 +495,94 @@ const checkHighlights = async () => {
   }
 };
 
+// ---------- in-game goal clips (Alphabolt, 2026-12-03) ----------
+// X blocks bots completely (no free API; Nitter mirrors dead — tested), so
+// after each goal the bot hunts the goal clip on YouTube, where broadcasters
+// (NBC Sports, Sky Sports, league channels) post per-goal clips within
+// minutes, and posts the LINK to the group. Link, not the file: the clips are
+// the broadcasters' copyrighted video, and WhatsApp caps video at 16MB.
+const CLIP_FIRST_TRY_MS = 90_000;
+const CLIP_RETRY_MS = 2 * 60_000;
+const CLIP_MAX_TRIES = 6;
+const CLIP_CHECK_MS = 60_000;
+
+// huntId -> { match, goal, tries, nextTryAt }
+const pendingClips = new Map();
+let checkingClips = false;
+let clipSeq = 0;
+
+const scorerTokens = (player) => {
+  const parts = (player || "").replace(/\./g, "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return [];
+  return [...new Set([parts[0].toLowerCase(), parts[parts.length - 1].toLowerCase()])].filter(
+    (t) => t.length >= 3,
+  );
+};
+
+const findGoalClip = async (match, goal, maxAgeMin = 180) => {
+  const surname = scorerTokens(goal.player);
+  const queries = [
+    goal.player ? `${goal.player.replace(/\./g, "")} goal ${match.homeFull} vs ${match.awayFull}` : "",
+    `${match.homeFull} vs ${match.awayFull} goal`,
+  ].filter(Boolean);
+  for (const query of queries) {
+    const r = await yts(query);
+    const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
+    const usable = videos.filter((v) => {
+      const title = (v.title || "").toLowerCase();
+      const secs = v.duration?.seconds || 0;
+      if (secs < 15 || secs > 600) return false; // clips, not full highlights
+      if (parseAgoMinutes(v.ago) > maxAgeMin) return false; // must be fresh
+      const hasScorer = surname.some((t) => title.includes(t));
+      const hasTeams =
+        titleHasTeam(title, match.homeFull, match.home) && titleHasTeam(title, match.awayFull, match.away);
+      return hasScorer || (hasTeams && title.includes("goal"));
+    });
+    if (!usable.length) continue;
+    const isTrusted = (v) =>
+      TRUSTED_CHANNELS.some((ch) => (v.author?.name || "").toLowerCase().includes(ch));
+    return usable.find(isTrusted) || usable[0];
+  }
+  return null;
+};
+
+const checkClips = async () => {
+  if (checkingClips || !pendingClips.size) return;
+  checkingClips = true;
+  try {
+    const now = Date.now();
+    for (const [id, job] of [...pendingClips]) {
+      if (now < job.nextTryAt) continue;
+      let video = null;
+      try {
+        video = await findGoalClip(job.match, job.goal);
+      } catch (err) {
+        console.error("[liveScores] clip search failed:", err.message);
+      }
+      if (video) {
+        pendingClips.delete(id);
+        const sock = getSock();
+        if (!sock?.user) continue;
+        const groups = await enabledGroups();
+        const who = job.goal.player ? `${job.goal.player}${job.goal.minute ? ` (${job.goal.minute})` : ""} — ` : "";
+        const text = `🎥 *Goal video* — ${who}${scoreLine(job.match)}\n${video.url}`;
+        for (const jid of groups) {
+          await sock.sendMessage(jid, { text }).catch((e) =>
+            console.error("[liveScores clip send]", e.message),
+          );
+        }
+        console.log(`[liveScores] goal clip posted for ${job.match.home} vs ${job.match.away}`);
+      } else {
+        job.tries += 1;
+        if (job.tries >= CLIP_MAX_TRIES) pendingClips.delete(id);
+        else job.nextTryAt = now + CLIP_RETRY_MS;
+      }
+    }
+  } finally {
+    checkingClips = false;
+  }
+};
+
 // ---------- polling ----------
 const pollOnce = async () => {
   if (polling) return;
@@ -516,6 +622,17 @@ const pollOnce = async () => {
       const prev = state.get(m.id);
       if (m.fromFlashscore) await enrichFlashscoreMatch(m, prev);
       updates.push(...diffMatch(prev, m));
+      // New goal(s): start hunting the in-game goal clip on YouTube
+      if (prev && m.goals.length > prev.goals.length) {
+        for (const goal of m.goals.slice(prev.goals.length)) {
+          pendingClips.set(`clip${++clipSeq}`, {
+            match: m,
+            goal,
+            tries: 0,
+            nextTryAt: Date.now() + CLIP_FIRST_TRY_MS,
+          });
+        }
+      }
       // Full time just happened: start hunting for the official highlights
       if (prev && prev.state !== "post" && m.state === "post" && !pendingHighlights.has(m.id)) {
         pendingHighlights.set(m.id, { match: m, tries: 0, nextTryAt: Date.now() + HIGHLIGHT_FIRST_TRY_MS });
@@ -554,6 +671,7 @@ const startLiveScores = () => {
     .catch((e) => console.error("[liveScores] seed failed:", e.message));
   setInterval(pollOnce, POLL_MS).unref();
   setInterval(checkHighlights, HIGHLIGHT_CHECK_MS).unref();
+  setInterval(checkClips, CLIP_CHECK_MS).unref();
 };
 
 // On-demand text for the -scores command: today's top-5-league matches.
@@ -593,4 +711,4 @@ const getTodayScoresText = async () => {
   return `⚽ *Today's matches* (top 5 leagues)\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
 };
 
-export { startLiveScores, getTodayScoresText, diffMatch, parseMatch, findHighlights, fetchFlashscore, fetchIncidents, mergeSources };
+export { startLiveScores, getTodayScoresText, diffMatch, parseMatch, findHighlights, findGoalClip, fetchFlashscore, fetchIncidents, mergeSources };
