@@ -78,14 +78,14 @@ Run your own copy on your own WhatsApp number, on any host you like. The bot nee
 
 Click the button, fill in the variables, and deploy. Railway builds from the `Dockerfile` (`railway.json` is already set up). Then generate a public domain under **Settings → Networking** and pair your number (steps below).
 
-Already created the project from GitHub and the Variables tab is empty? Use the **Raw Editor** (Variables → Raw Editor) and paste the block below, replacing the five `CHANGE_ME` values. Every other variable is optional and can be added later.
+Already created the project from GitHub and the Variables tab is empty? Use the **Raw Editor** (Variables → Raw Editor) and paste the block below, replacing the four `CHANGE_ME` values (SESSION_SECRET can stay blank — the bot generates one itself). Every other variable is optional and can be added later.
 
 ```env
 MONGODB_KEY=CHANGE_ME_mongodb_connection_string
 MY_NUMBER=CHANGE_ME_owner_number_country_code_digits
 BOT_NUMBER=CHANGE_ME_bot_number_country_code_digits
 ADMIN_PASSWORD=CHANGE_ME_dashboard_password
-SESSION_SECRET=CHANGE_ME_any_long_random_string
+SESSION_SECRET=
 PREFIX=-
 GROQ_API_KEY=
 MODERATORS=

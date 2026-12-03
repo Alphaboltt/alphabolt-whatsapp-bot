@@ -1,1 +1,113 @@
-{"$schema":"https://railway.com/railway.schema.json","services":{"alphabolt-whatsapp-bot":{"build":{"builder":"DOCKERFILE","dockerfilePath":"Dockerfile"},"deploy":{"healthcheckPath":"/health","healthcheckTimeout":120,"restartPolicyMaxRetries":10,"restartPolicyType":"ON_FAILURE","startCommand":"bun --smol index.js"},"source":{"branch":"main","repo":"WealthFinanceT/alphabolt-whatsapp-bot","type":"github"},"variables":{"ADMIN_PASSWORD":{"description":"Password for the bot dashboard (used to pair your WhatsApp number). Pick a strong one.","required":true},"BOT_NUMBER":{"description":"The WhatsApp number the bot runs on, country code + digits, no +. Example: 2348012345678","required":true},"CONTACT_SAVER_ENABLED":{"default":"false","description":"Set true to auto-save new DM senders to Google Contacts.","required":false},"CONTACT_TAG":{"default":"SPM","description":"Tag appended to auto-saved contact names, e.g. SPM saves 'Name (SPM)'.","required":false},"GENIUS_ACCESS_SECRET":{"description":"Genius token for the lyric command.","required":false},"GOOGLE_ALLOWED_EMAILS":{"description":"Emails allowed to sign in to the dashboard with Google, comma-separated.","required":false},"GOOGLE_API_KEY":{"description":"Gemini API key (aistudio.google.com/apikey). Fallback AI if Groq is unset.","required":false},"GOOGLE_CLIENT_ID":{"description":"Google OAuth client ID (dashboard Google login + contact saving).","required":false},"GOOGLE_CLIENT_SECRET":{"description":"Google OAuth client secret.","required":false},"GOOGLE_REFRESH_TOKEN":{"description":"Google refresh token for auto contact saving (needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET too).","required":false},"GROQ_API_KEY":{"description":"Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.","required":false},"MODERATORS":{"description":"Moderator WhatsApp numbers, comma-separated, country code + digits.","required":false},"MONGODB_KEY":{"description":"MongoDB connection string (free MongoDB Atlas cluster works). Stores the WhatsApp session, groups and stats.","required":true},"MY_NUMBER":{"description":"Owner WhatsApp number(s), country code + digits, no +. Separate multiple with commas. Example: 2348012345678","required":true},"NVIDIA_API_KEY":{"description":"NVIDIA Build key for heavy one-shot AI tasks.","required":false},"PREFIX":{"default":"-","description":"Command prefix, e.g. - or ! or .","required":true},"REMOVE_BG_KEY":{"description":"remove.bg API key for the removebg command.","required":false},"SESSION_SECRET":{"default":"${{secret(32)}}","description":"Random secret that signs dashboard logins. Auto-generated.","required":true},"TELEGRAM_BOT_TOKEN":{"description":"Telegram bot token for notifications (optional).","required":false},"TELEGRAM_CHAT_ID":{"description":"Telegram chat ID for notifications (optional).","required":false},"TWITTER_BEARER_TOKEN":{"description":"X/Twitter bearer token for the twitter command.","required":false}}}}}
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "services": {
+    "alphabolt-whatsapp-bot": {
+      "build": {
+        "builder": "DOCKERFILE",
+        "dockerfilePath": "Dockerfile"
+      },
+      "deploy": {
+        "healthcheckPath": "/health",
+        "healthcheckTimeout": 120,
+        "restartPolicyMaxRetries": 10,
+        "restartPolicyType": "ON_FAILURE",
+        "startCommand": "bun --smol index.js"
+      },
+      "source": {
+        "branch": "main",
+        "repo": "WealthFinanceT/alphabolt-whatsapp-bot",
+        "type": "github"
+      },
+      "variables": {
+        "ADMIN_PASSWORD": {
+          "description": "Password for the bot dashboard (used to pair your WhatsApp number). Pick a strong one.",
+          "required": true
+        },
+        "BOT_NUMBER": {
+          "description": "The WhatsApp number the bot runs on, country code + digits, no +. Example: 2348012345678",
+          "required": true
+        },
+        "CONTACT_SAVER_ENABLED": {
+          "default": "false",
+          "description": "Set true to auto-save new DM senders to Google Contacts.",
+          "required": false
+        },
+        "CONTACT_TAG": {
+          "default": "SPM",
+          "description": "Tag appended to auto-saved contact names, e.g. SPM saves 'Name (SPM)'.",
+          "required": false
+        },
+        "GENIUS_ACCESS_SECRET": {
+          "description": "Genius token for the lyric command.",
+          "required": false
+        },
+        "GOOGLE_ALLOWED_EMAILS": {
+          "description": "Emails allowed to sign in to the dashboard with Google, comma-separated.",
+          "required": false
+        },
+        "GOOGLE_API_KEY": {
+          "description": "Gemini API key (aistudio.google.com/apikey). Fallback AI if Groq is unset.",
+          "required": false
+        },
+        "GOOGLE_CLIENT_ID": {
+          "description": "Google OAuth client ID (dashboard Google login + contact saving).",
+          "required": false
+        },
+        "GOOGLE_CLIENT_SECRET": {
+          "description": "Google OAuth client secret.",
+          "required": false
+        },
+        "GOOGLE_REFRESH_TOKEN": {
+          "description": "Google refresh token for auto contact saving (needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET too).",
+          "required": false
+        },
+        "GROQ_API_KEY": {
+          "description": "Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.",
+          "required": false
+        },
+        "MODERATORS": {
+          "description": "Moderator WhatsApp numbers, comma-separated, country code + digits.",
+          "required": false
+        },
+        "MONGODB_KEY": {
+          "description": "MongoDB connection string (free MongoDB Atlas cluster works). Stores the WhatsApp session, groups and stats.",
+          "required": true
+        },
+        "MY_NUMBER": {
+          "description": "Owner WhatsApp number(s), country code + digits, no +. Separate multiple with commas. Example: 2348012345678",
+          "required": true
+        },
+        "NVIDIA_API_KEY": {
+          "description": "NVIDIA Build key for heavy one-shot AI tasks.",
+          "required": false
+        },
+        "PREFIX": {
+          "default": "-",
+          "description": "Command prefix, e.g. - or ! or .",
+          "required": true
+        },
+        "REMOVE_BG_KEY": {
+          "description": "remove.bg API key for the removebg command.",
+          "required": false
+        },
+        "SESSION_SECRET": {
+          "default": "${{secret(32)}}",
+          "description": "Random secret that signs dashboard logins. Auto-generated if left blank.",
+          "required": false
+        },
+        "TELEGRAM_BOT_TOKEN": {
+          "description": "Telegram bot token for notifications (optional).",
+          "required": false
+        },
+        "TELEGRAM_CHAT_ID": {
+          "description": "Telegram chat ID for notifications (optional).",
+          "required": false
+        },
+        "TWITTER_BEARER_TOKEN": {
+          "description": "X/Twitter bearer token for the twitter command.",
+          "required": false
+        }
+      }
+    }
+  }
+}

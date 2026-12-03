@@ -1,1 +1,82 @@
-{"description":"Alphabolt WhatsApp Bot: stickers, group games, downloads, AI chatbot, auto contact saving and more. Runs on your own WhatsApp number.","env":{"ADMIN_PASSWORD":{"description":"Password for the bot dashboard (used to pair your WhatsApp number). Pick a strong one.","required":true},"BOT_NUMBER":{"description":"The WhatsApp number the bot runs on, country code + digits, no +. Example: 2348012345678","required":true},"GENIUS_ACCESS_SECRET":{"description":"Genius token for the lyric command. Optional.","required":false},"GOOGLE_API_KEY":{"description":"Gemini API key (aistudio.google.com/apikey). Fallback AI if Groq is unset.","required":false},"GOOGLE_CLIENT_ID":{"description":"Google OAuth client ID (dashboard Google login + contact saving). Optional.","required":false},"GOOGLE_CLIENT_SECRET":{"description":"Google OAuth client secret. Optional.","required":false},"GOOGLE_REFRESH_TOKEN":{"description":"Google refresh token for auto contact saving (needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET too). Optional.","required":false},"GROQ_API_KEY":{"description":"Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.","required":false},"MODERATORS":{"description":"Moderator WhatsApp numbers, comma-separated, country code + digits.","required":false},"MONGODB_KEY":{"description":"MongoDB connection string (free MongoDB Atlas cluster works). Stores the WhatsApp session, groups and stats.","required":true},"MY_NUMBER":{"description":"Owner WhatsApp number(s), country code + digits, no +. Separate multiple with commas. Example: 2348012345678","required":true},"NVIDIA_API_KEY":{"description":"NVIDIA Build key for heavy one-shot AI tasks. Optional.","required":false},"PREFIX":{"description":"Command prefix, e.g. - or ! or .","required":true,"value":"-"},"REMOVE_BG_KEY":{"description":"remove.bg API key for the removebg command. Optional.","required":false},"SESSION_SECRET":{"description":"Random secret that signs dashboard logins. Click Generate or paste any long random string.","generator":"secret","required":true},"TWITTER_BEARER_TOKEN":{"description":"X/Twitter bearer token for the twitter command. Optional.","required":false}},"keywords":["whatsapp-bot","whatsapp","bot","multi-device","stickers","games"],"name":"alphabolt-whatsapp-bot","repository":"https://github.com/WealthFinanceT/alphabolt-whatsapp-bot","stack":"container"}
+{
+  "description": "Alphabolt WhatsApp Bot: stickers, group games, downloads, AI chatbot, auto contact saving and more. Runs on your own WhatsApp number.",
+  "env": {
+    "ADMIN_PASSWORD": {
+      "description": "Password for the bot dashboard (used to pair your WhatsApp number). Pick a strong one.",
+      "required": true
+    },
+    "BOT_NUMBER": {
+      "description": "The WhatsApp number the bot runs on, country code + digits, no +. Example: 2348012345678",
+      "required": true
+    },
+    "GENIUS_ACCESS_SECRET": {
+      "description": "Genius token for the lyric command. Optional.",
+      "required": false
+    },
+    "GOOGLE_API_KEY": {
+      "description": "Gemini API key (aistudio.google.com/apikey). Fallback AI if Groq is unset.",
+      "required": false
+    },
+    "GOOGLE_CLIENT_ID": {
+      "description": "Google OAuth client ID (dashboard Google login + contact saving). Optional.",
+      "required": false
+    },
+    "GOOGLE_CLIENT_SECRET": {
+      "description": "Google OAuth client secret. Optional.",
+      "required": false
+    },
+    "GOOGLE_REFRESH_TOKEN": {
+      "description": "Google refresh token for auto contact saving (needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET too). Optional.",
+      "required": false
+    },
+    "GROQ_API_KEY": {
+      "description": "Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.",
+      "required": false
+    },
+    "MODERATORS": {
+      "description": "Moderator WhatsApp numbers, comma-separated, country code + digits.",
+      "required": false
+    },
+    "MONGODB_KEY": {
+      "description": "MongoDB connection string (free MongoDB Atlas cluster works). Stores the WhatsApp session, groups and stats.",
+      "required": true
+    },
+    "MY_NUMBER": {
+      "description": "Owner WhatsApp number(s), country code + digits, no +. Separate multiple with commas. Example: 2348012345678",
+      "required": true
+    },
+    "NVIDIA_API_KEY": {
+      "description": "NVIDIA Build key for heavy one-shot AI tasks. Optional.",
+      "required": false
+    },
+    "PREFIX": {
+      "description": "Command prefix, e.g. - or ! or .",
+      "required": true,
+      "value": "-"
+    },
+    "REMOVE_BG_KEY": {
+      "description": "remove.bg API key for the removebg command. Optional.",
+      "required": false
+    },
+    "SESSION_SECRET": {
+      "description": "Random secret that signs dashboard logins. Click Generate, or leave blank and the bot generates one itself.",
+      "generator": "secret",
+      "required": false
+    },
+    "TWITTER_BEARER_TOKEN": {
+      "description": "X/Twitter bearer token for the twitter command. Optional.",
+      "required": false
+    }
+  },
+  "keywords": [
+    "whatsapp-bot",
+    "whatsapp",
+    "bot",
+    "multi-device",
+    "stickers",
+    "games"
+  ],
+  "name": "alphabolt-whatsapp-bot",
+  "repository": "https://github.com/WealthFinanceT/alphabolt-whatsapp-bot",
+  "stack": "container"
+}

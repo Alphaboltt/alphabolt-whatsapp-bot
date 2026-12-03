@@ -74,6 +74,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
+import fs from "fs";
+import crypto from "crypto";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,12 +97,33 @@ app.use(
   }),
 );
 
-if (!process.env.SESSION_SECRET) {
-  console.error(
-    "FATAL: SESSION_SECRET environment variable is not set. Cannot run application securely.",
-  );
-  process.exit(1);
+// SESSION_SECRET signs dashboard login cookies. Deployers should never have to
+// invent one: use the env value when set, otherwise generate a random secret
+// once and persist it (data/.session-secret) so logins survive restarts. On
+// hosts with an ephemeral filesystem the file resets per deploy, which only
+// logs dashboard users out — set SESSION_SECRET there to avoid that.
+function resolveSessionSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  const file = path.join(__dirname, "data", ".session-secret");
+  try {
+    const existing = fs.readFileSync(file, "utf8").trim();
+    if (existing) return existing;
+  } catch {}
+  const generated = crypto.randomBytes(32).toString("hex");
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, generated, { mode: 0o600 });
+    console.warn(
+      "SESSION_SECRET not set — generated one and saved it to data/.session-secret.",
+    );
+  } catch {
+    console.warn(
+      "SESSION_SECRET not set — using a temporary generated secret; dashboard logins will reset on restart.",
+    );
+  }
+  return generated;
 }
+const sessionSecret = resolveSessionSecret();
 
 if (!process.env.ADMIN_PASSWORD) {
   console.warn("ADMIN_PASSWORD is not set — password login is disabled (Google login only).");
@@ -111,7 +134,7 @@ if (!process.env.ADMIN_PASSWORD) {
 app.set("trust proxy", 1);
 
 const sessionMiddleware = session({
-  secret: process.env.SESSION_SECRET,
+  secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
   rolling: true, // every visit pushes the 30-day expiry forward
