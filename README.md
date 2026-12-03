@@ -74,8 +74,14 @@ Run your own copy on your own WhatsApp number, on any host you like. The bot nee
 
 ### Railway
 
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2FWealthFinanceT%2Falphabolt-whatsapp-bot&envs=MONGODB_KEY%2CMY_NUMBER%2CBOT_NUMBER%2CPREFIX%2CSESSION_SECRET%2CADMIN_PASSWORD%2CGROQ_API_KEY&optionalEnvs=GROQ_API_KEY&MONGODB_KEYDesc=MongoDB%20connection%20string%20%28free%20MongoDB%20Atlas%20cluster%20works%29&MY_NUMBERDesc=Owner%20WhatsApp%20number%28s%29%2C%20country%20code%20%2B%20digits%2C%20comma-separated&BOT_NUMBERDesc=The%20WhatsApp%20number%20the%20bot%20runs%20on&PREFIXDesc=Command%20prefix%20%28default%20-%29&SESSION_SECRETDesc=Any%20long%20random%20string%20that%20signs%20dashboard%20logins&ADMIN_PASSWORDDesc=Dashboard%20password%20%28used%20to%20pair%20your%20number%29&GROQ_API_KEYDesc=Free%20Groq%20API%20key%20for%20the%20AI%20chatbot%20%28console.groq.com%20%3E%20API%20Keys%29)
+
+Click the button, fill in the variables, and deploy. Railway builds from the `Dockerfile` (`railway.json` is already set up). Then generate a public domain under **Settings → Networking** and pair your number (steps below).
+
+Prefer doing it manually?
+
 1. Fork this repo (or use it directly) and create a [MongoDB Atlas](https://www.mongodb.com/atlas) free cluster. Copy its connection string.
-2. On [Railway](https://railway.com): **New Project → Deploy from GitHub repo** → pick this repo. Railway detects the `Dockerfile` automatically (`railway.json` is already set up).
+2. On [Railway](https://railway.com): **New Project → Deploy from GitHub repo** → pick this repo.
 3. In the service **Variables**, add the required variables from the table below (`MONGODB_KEY`, `MY_NUMBER`, `BOT_NUMBER`, `PREFIX`, `ADMIN_PASSWORD`, `SESSION_SECRET`, plus `GROQ_API_KEY` for the chatbot).
 4. Deploy, then open the generated public URL and pair your number (steps below).
 
