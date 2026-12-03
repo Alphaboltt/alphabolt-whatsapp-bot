@@ -78,6 +78,34 @@ Run your own copy on your own WhatsApp number, on any host you like. The bot nee
 
 Click the button, fill in the variables, and deploy. Railway builds from the `Dockerfile` (`railway.json` is already set up). Then generate a public domain under **Settings → Networking** and pair your number (steps below).
 
+Already created the project from GitHub and the Variables tab is empty? Use the **Raw Editor** (Variables → Raw Editor) and paste the block below, replacing the five `CHANGE_ME` values. Every other variable is optional and can be added later.
+
+```env
+MONGODB_KEY=CHANGE_ME_mongodb_connection_string
+MY_NUMBER=CHANGE_ME_owner_number_country_code_digits
+BOT_NUMBER=CHANGE_ME_bot_number_country_code_digits
+ADMIN_PASSWORD=CHANGE_ME_dashboard_password
+SESSION_SECRET=CHANGE_ME_any_long_random_string
+PREFIX=-
+GROQ_API_KEY=
+MODERATORS=
+CONTACT_SAVER_ENABLED=false
+CONTACT_TAG=SPM
+GOOGLE_API_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REFRESH_TOKEN=
+GOOGLE_ALLOWED_EMAILS=
+REMOVE_BG_KEY=
+GENIUS_ACCESS_SECRET=
+TWITTER_BEARER_TOKEN=
+NVIDIA_API_KEY=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+```
+
+Publishing your own one-click template: `template.json` in this repo is the deploy-form spec (every variable with a default and description, `SESSION_SECRET` auto-generated). Deploy once, then run `railway templates create` + `railway templates publish` from a linked CLI session to get a marketplace deploy button.
+
 Prefer doing it manually?
 
 1. Fork this repo (or use it directly) and create a [MongoDB Atlas](https://www.mongodb.com/atlas) free cluster. Copy its connection string.
