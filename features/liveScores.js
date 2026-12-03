@@ -383,11 +383,37 @@ const HIGHLIGHT_FIRST_TRY_MS = 20 * 60_000; // official highlights land ~30-120 
 const HIGHLIGHT_RETRY_MS = 30 * 60_000;
 const HIGHLIGHT_MAX_TRIES = 5;
 const HIGHLIGHT_CHECK_MS = 5 * 60_000;
-const TRUSTED_CHANNELS = [
+// Channels whose uploads play worldwide (league + club-friendly sources).
+const WORLDWIDE_CHANNELS = [
   "premier league", "laliga", "serie a", "bundesliga", "ligue 1",
-  "sky sports", "tnt sports", "espn fc", "espn uk", "bein sports",
-  "nbc sports", "cbs sports golazo", "onefootball", "amazon prime video sport",
+  "onefootball", "espn fc",
 ];
+// Channels known to region-lock their videos (US/UK only) — Alphabolt's
+// group is in Nigeria, so these are last resort only (2026-12-03: NBC Sports
+// highlights would not play for Nigerian members). Per-video region checks
+// are bot-walled from this machine (tested), so channel tiering is the filter.
+const LOCKED_CHANNELS = [
+  "nbc sports", "sky sports", "cbs sports", "telemundo", "tnt sports",
+  "amazon prime", "espn uk", "bein sports", "fox sports", "paramount",
+];
+
+const channelTier = (v) => {
+  const name = (v.author?.name || "").toLowerCase();
+  if (WORLDWIDE_CHANNELS.some((ch) => name.includes(ch))) return 0;
+  if (LOCKED_CHANNELS.some((ch) => name.includes(ch))) return 2;
+  return 1; // club channels and everyone else: usually worldwide
+};
+
+// Pick the best video: worldwide channels first, region-locked last;
+// within a tier, prefer titles carrying the final score when known.
+const pickBestVideo = (pool, hasScore) => {
+  for (const tier of [0, 1, 2]) {
+    const inTier = pool.filter((v) => channelTier(v) === tier);
+    if (!inTier.length) continue;
+    return inTier.find(hasScore) || inTier[0];
+  }
+  return pool[0] || null;
+};
 
 // canonical id -> { match, tries, nextTryAt }
 const pendingHighlights = new Map();
@@ -497,14 +523,7 @@ const findHighlights = async (match) => {
       ? [`${match.homeScore}-${match.awayScore}`, `${match.homeScore} - ${match.awayScore}`]
       : [];
     const hasScore = (v) => scoreStrs.some((s) => (v.title || "").includes(s));
-    const isTrusted = (v) =>
-      TRUSTED_CHANNELS.some((ch) => (v.author?.name || "").toLowerCase().includes(ch));
-    return (
-      pool.find((v) => isTrusted(v) && hasScore(v)) ||
-      pool.find(isTrusted) ||
-      pool.find(hasScore) ||
-      pool[0]
-    );
+    return pickBestVideo(pool, hasScore);
   }
   return null;
 };
@@ -589,9 +608,7 @@ const findGoalClip = async (match, goal, maxAgeMin = 180) => {
       return hasScorer || (hasTeams && title.includes("goal"));
     });
     if (!usable.length) continue;
-    const isTrusted = (v) =>
-      TRUSTED_CHANNELS.some((ch) => (v.author?.name || "").toLowerCase().includes(ch));
-    return usable.find(isTrusted) || usable[0];
+    return pickBestVideo(usable, () => false);
   }
   return null;
 };
