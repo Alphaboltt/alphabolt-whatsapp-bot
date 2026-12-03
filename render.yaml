@@ -1,0 +1,38 @@
+# Render blueprint: https://render.com/docs/blueprint-spec
+# Deploy: Render Dashboard > New > Blueprint > connect this repo.
+# NOTE: the bot must stay awake 24/7. Free web services that sleep will drop
+# the WhatsApp connection; use a paid instance (or any always-on host) for real use.
+services:
+  - type: web
+    name: alphabolt-whatsapp-bot
+    env: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: bun --smol index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PREFIX
+        value: "-"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MONGODB_KEY
+        sync: false
+      - key: MY_NUMBER
+        sync: false
+      - key: BOT_NUMBER
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: MODERATORS
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GOOGLE_REFRESH_TOKEN
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

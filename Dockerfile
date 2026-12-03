@@ -37,6 +37,13 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run --cwd dashboard build
 
+# Word game dictionary (not kept in the repo, ~3.5 MB): download and filter it
+# so the word game works out of the box.
+RUN curl -sL https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt \
+    | tr -d '\r' \
+    | awk 'length($0) >= 3 && length($0) <= 15 && $0 ~ /^[a-z]+$/' \
+    > features/wordlist.txt
+
 RUN mkdir -p temp && chown -R bun:bun /app/temp
 
 ENV NODE_ENV=production

@@ -30,6 +30,18 @@ services:
       retries: 3
       start_period: 60s
 
+  # Optional bundled database. Only starts with: docker compose --profile local-db up -d
+  # Then set MONGODB_KEY=mongodb://mongo:27017/whatsappbot in .env
+  mongo:
+    image: mongo:8
+    container_name: whatsapp-bot-mongo
+    restart: unless-stopped
+    profiles: ["local-db"]
+    volumes:
+      - bot-mongo:/data/db
+    networks:
+      - bot-network
+
 networks:
   bot-network:
     driver: bridge
@@ -37,3 +49,4 @@ networks:
 volumes:
   bot-temp:
   bot-metrics:
+  bot-mongo:

@@ -64,6 +64,94 @@ Most WhatsApp bots do the same old things. This one does things the others don't
 5. Open `http://localhost:8000` and pair your WhatsApp account (Linked devices, then Link a device, or use a pairing code). The session is stored in MongoDB, so you only pair once.
 6. Send `-help` from your number to see everything the bot can do.
 
+## ☁️ Deploy it yourself
+
+Run your own copy on your own WhatsApp number, on any host you like. The bot needs three things wherever it runs:
+
+1. **A MongoDB database** (free [MongoDB Atlas](https://www.mongodb.com/atlas) cluster is enough). Your WhatsApp session lives there, so restarts and redeploys keep you paired. No re-pairing every deploy.
+2. **Environment variables** (see the table below; `.env.example` explains every one).
+3. **A host that stays awake 24/7.** If your host puts the app to sleep, WhatsApp disconnects. Use an always-on plan or a small VPS for real use.
+
+### Railway
+
+1. Fork this repo (or use it directly) and create a [MongoDB Atlas](https://www.mongodb.com/atlas) free cluster. Copy its connection string.
+2. On [Railway](https://railway.com): **New Project → Deploy from GitHub repo** → pick this repo. Railway detects the `Dockerfile` automatically (`railway.json` is already set up).
+3. In the service **Variables**, add the required variables from the table below (`MONGODB_KEY`, `MY_NUMBER`, `BOT_NUMBER`, `PREFIX`, `ADMIN_PASSWORD`, `SESSION_SECRET`, plus `GROQ_API_KEY` for the chatbot).
+4. Deploy, then open the generated public URL and pair your number (steps below).
+
+### Heroku
+
+[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
+
+The button opens Heroku with every variable pre-listed. Fill in the required ones, deploy, then open the app URL and pair your number. Heroku builds from the `Dockerfile` via `heroku.yml`, so nothing else to configure.
+
+### Render
+
+1. On [Render](https://render.com): **New → Blueprint** → connect this repo. `render.yaml` sets everything up (Docker service, `/health` check, generated `SESSION_SECRET`).
+2. Fill in the secret variables when asked, deploy, then pair your number from the app URL.
+3. Use an instance that does not sleep; free web services that spin down will drop the WhatsApp connection.
+
+### VPS with Docker (recommended for full control)
+
+```bash
+git clone https://github.com/WealthFinanceT/alphabolt-whatsapp-bot.git
+cd alphabolt-whatsapp-bot
+cp .env.example .env   # fill in your values
+docker compose up -d --build
+```
+
+No Atlas? Use the bundled database instead:
+
+```bash
+# in .env set: MONGODB_KEY=mongodb://mongo:27017/whatsappbot
+docker compose --profile local-db up -d --build
+```
+
+The dashboard is published on `127.0.0.1:8080` by default. Put nginx or Caddy in front of it for a public HTTPS URL (an example nginx config is in `deploy/nginx`), or change the port mapping in `docker-compose.yml` if you know what you are doing.
+
+### VPS without Docker
+
+Install [Bun](https://bun.sh), MongoDB, ffmpeg and yt-dlp, then follow the Quick Start above and keep it alive with systemd or pm2 (`ecosystem.config.cjs` is included for pm2):
+
+```bash
+pm2 start ecosystem.config.cjs
+pm2 save && pm2 startup
+```
+
+### Pairing your number (all platforms)
+
+1. Open your deployed app URL and log in to the dashboard with your `ADMIN_PASSWORD`.
+2. Enter your WhatsApp number (country code + digits) in the pairing section. A pairing code appears.
+3. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
+4. Done. The session is stored in MongoDB, so you pair once. Send `-help` to test.
+
+### Environment variables
+
+| Variable | Required | What it does |
+|---|---|---|
+| `MONGODB_KEY` | ✅ | MongoDB connection string (session, groups, stats) |
+| `MY_NUMBER` | ✅ | Owner number(s), country code + digits, comma-separated |
+| `BOT_NUMBER` | ✅ | The number the bot runs on |
+| `PREFIX` | ✅ | Command prefix (default `-`) |
+| `SESSION_SECRET` | ✅ | Signs dashboard logins (any long random string) |
+| `ADMIN_PASSWORD` | ✅ | Dashboard password (used for pairing) |
+| `GROQ_API_KEY` | Recommended | Free key from [console.groq.com](https://console.groq.com) for the AI chatbot |
+| `MODERATORS` | Optional | Extra moderator numbers |
+| `GOOGLE_REFRESH_TOKEN` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` | Optional | Auto contact saving to Google Contacts |
+| `GOOGLE_API_KEY` / `NVIDIA_API_KEY` | Optional | Backup AI providers |
+| `REMOVE_BG_KEY`, `GENIUS_ACCESS_SECRET`, `TWITTER_BEARER_TOKEN`, `SEARCH_ENGINE_KEY` | Optional | Keys for specific commands (removebg, lyric, twitter, image search) |
+| `PORT` | Set by host | Cloud hosts inject this automatically; locally defaults to 8000 |
+
+### Make it yours
+
+Search the codebase for `Alphabolt` and replace it with your own name: sticker pack/author defaults, menu headers, dashboard title and the AI persona all pick it up from there. Set your own `PREFIX`, your own numbers, your own keys. One deployment = one WhatsApp number.
+
+### Honest notes
+
+- This bot connects through an unofficial WhatsApp API. WhatsApp can restrict or ban numbers that use unofficial clients. Use a number you can afford to lose.
+- The bot must stay online to work. Sleeping free tiers will disconnect it; if it goes quiet, check the host first.
+- Never commit your `.env`. It holds your database string and API keys.
+
 ## 📋 Requirements
 
 - Bun 1.x
