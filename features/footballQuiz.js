@@ -7,7 +7,7 @@ import { wasSentByBot } from "../core/socket.js";
 const PREFIX = process.env.PREFIX || "-";
 const JOIN_TIME_MS = 30_000;
 const CLUB_TIME_MS = 20_000;
-const QUESTION_TIME_MS = 10_000;
+const QUESTION_TIME_MS = 15_000;
 const SPEED_BONUS_MS = 5_000;
 const BASE_POINTS = 10;
 const SPEED_BONUS = 5;
@@ -243,9 +243,19 @@ const standingsText = (game) => {
     .join("\n");
 };
 
+// Clears the question clock plus the 5-4-3-2-1 countdown timers.
+const clearQuestionTimers = (game) => {
+  if (game.timer) clearTimeout(game.timer);
+  if (game.countdownStart) clearTimeout(game.countdownStart);
+  if (game.countdownTick) clearInterval(game.countdownTick);
+  game.timer = null;
+  game.countdownStart = null;
+  game.countdownTick = null;
+};
+
 const endGame = async (sock, groupJid, game, stoppedEarly = false) => {
   activeGames.delete(groupJid);
-  if (game.timer) clearTimeout(game.timer);
+  clearQuestionTimers(game);
   const rows = [...game.players].sort((a, b) => b.points - a.points);
   const winner = rows[0];
   const title = stoppedEarly ? "🛑 *Quiz stopped!*" : "🏁 *Quiz finished!*";
@@ -286,9 +296,30 @@ const askQuestion = (sock, groupJid, game, player) => {
     `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s). One answer only, choose well!`;
   send(sock, groupJid, text, [player.jid]);
 
+  // Countdown: when 5 seconds remain, tick 5 4 3 2 1 into the group.
+  game.countdownStart = setTimeout(() => {
+    if (!game.awaiting || game.currentPlayer !== player) return;
+    let left = 5;
+    send(sock, groupJid, `⏳ ${left}`);
+    game.countdownTick = setInterval(() => {
+      if (!game.awaiting || game.currentPlayer !== player) {
+        clearQuestionTimers(game);
+        return;
+      }
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(game.countdownTick);
+        game.countdownTick = null;
+        return;
+      }
+      send(sock, groupJid, `⏳ ${left}`);
+    }, 1_000);
+  }, QUESTION_TIME_MS - 5_000);
+
   game.timer = setTimeout(() => {
     if (!game.awaiting || game.currentPlayer !== player) return;
     game.awaiting = false;
+    clearQuestionTimers(game);
     player.qIndex += 1;
     send(sock, groupJid, `⏰ *Time up, ${player.name}!* The answer was: *${item.a[0]}*`);
     setTimeout(() => {
@@ -366,7 +397,7 @@ const startQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) => {
 const stopQuiz = async (sock, groupJid) => {
   const game = activeGames.get(groupJid);
   if (!game) return { ok: false };
-  if (game.timer) clearTimeout(game.timer);
+  clearQuestionTimers(game);
   game.awaiting = false;
   await endGame(sock, groupJid, game, true);
   return { ok: true };
@@ -429,7 +460,7 @@ const handleQuizAnswer = async (sock, msg) => {
     // are checked strictly (full answer or known abbreviation).
     const correct = isCorrectAnswer(norm, item.a, !player.isAdmin);
     game.awaiting = false;
-    if (game.timer) clearTimeout(game.timer);
+    clearQuestionTimers(game);
     player.qIndex += 1;
 
     if (!correct) {
