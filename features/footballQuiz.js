@@ -1,6 +1,7 @@
 import QUESTIONS from "./quizQuestions.js";
 import CLUBS from "./clubQuestions.js";
 import { addQuizPoints } from "../db/quizScores.js";
+import mdClient from "../db/client.js";
 import { wasSentByBot } from "../core/socket.js";
 
 const PREFIX = process.env.PREFIX || "-";
@@ -26,6 +27,59 @@ const CATEGORY_LABELS = {
 
 // groupJid -> game state
 const activeGames = new Map();
+
+// Admin players (Alphabolt's own numbers) get fair judgment: easier questions
+// first and lenient answer checking. Everyone else gets harder questions
+// first and strict checking. Same owner test as core/messages.js.
+const expandNumbers = (raw) =>
+  (raw || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .flatMap((n) => [n + "@s.whatsapp.net", n + "@lid"]);
+const ADMIN_JIDS = expandNumbers(process.env.MY_NUMBER);
+const isAdminMsg = (msg) => {
+  if (msg.key?.fromMe === true) return true;
+  const jids = [msg.key?.participant, msg.key?.participantAlt, msg.key?.remoteJid, msg.key?.remoteJidAlt];
+  return jids.some((j) => j && ADMIN_JIDS.includes(j));
+};
+
+// Rough difficulty from the question itself (the bank has no difficulty tags):
+// long career chains and number/year/record questions are hard; short career
+// paths and one-club questions are easy; true/false is always normal.
+const difficultyOf = (q) => {
+  if (q.cat === "truefalse") return "normal";
+  if (q.cat === "career") {
+    if (/one club/i.test(q.q)) return "easy";
+    const clubs = q.q.split("→").length;
+    if (clubs >= 5) return "hard";
+    if (clubs <= 3) return "easy";
+    return "normal";
+  }
+  const numeric = (q.a || []).some((a) => /^[0-9 ]+$/.test(String(a).trim()));
+  if (numeric || /how many|which year|first|only|record|most|youngest|oldest/i.test(q.q)) return "hard";
+  return "normal";
+};
+
+// Questions already used in a group are remembered in MongoDB so a new game
+// never repeats them until the whole pool has been played through.
+const qKey = (q, prefix) => `${prefix}|${q.q}`;
+const usedCol = () => mdClient.db("MyBotDataDB").collection("QuizUsedQuestions");
+const loadUsed = async (groupJid) => {
+  try {
+    const doc = await usedCol().findOne({ _id: groupJid });
+    return new Set(doc?.used || []);
+  } catch {
+    return new Set();
+  }
+};
+const saveUsed = async (groupJid, used) => {
+  try {
+    await usedCol().updateOne({ _id: groupJid }, { $set: { used: [...used] } }, { upsert: true });
+  } catch (err) {
+    console.error("[footballQuiz used save]", err.message);
+  }
+};
 
 const normalize = (text) =>
   (text || "")
@@ -86,7 +140,9 @@ const spaceless = (s) => s.replace(/ /g, "");
 // Partial answers count (surname only, short club name), abbreviations count
 // (see ALIASES), and joined-up typing counts ("westham" for West Ham United).
 // Spelling must still be right. Numbers must match exactly. No typo tolerance.
-const isCorrectAnswer = (given, answers) => {
+// Strict mode (non-admin players): exact answer or known abbreviation only,
+// no partial names and no prefix matching, so questions play harder.
+const isCorrectAnswer = (given, answers, strict = false) => {
   if (!given) return false;
   const variants = ALIASES[given] ? [given, ALIASES[given]] : [given];
   for (const g of variants) {
@@ -94,6 +150,7 @@ const isCorrectAnswer = (given, answers) => {
       const a = normalize(ans);
       if (!a) continue;
       if (g === a) return true;
+      if (strict) continue;
       if (/^[0-9 ]+$/.test(a)) continue; // numeric answers: exact only
       if (g.length >= 3 && ` ${a} `.includes(` ${g} `)) return true; // e.g. "rooney" for "wayne rooney"
       if (a.length >= 3 && ` ${g} `.includes(` ${a} `)) return true; // e.g. "it is rooney"
@@ -105,15 +162,6 @@ const isCorrectAnswer = (given, answers) => {
     }
   }
   return false;
-};
-
-const shuffle = (arr) => {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
 };
 
 const extractText = (msg) => {
@@ -140,21 +188,50 @@ const matchClub = (text) => {
   return null;
 };
 
-const buildQueue = (player, decks) => {
-  const draw = (deck, pool) => {
-    if (!deck.length) deck.push(...shuffle(pool)); // refill only when fully exhausted
-    return deck.pop();
+// Build every player's queue from shared pools. A question dealt to one
+// player is never dealt to another in the same game, and questions used in
+// earlier games in this group are skipped until the pool runs out (then that
+// pool's memory resets). Admin players draw easy questions first; everyone
+// else draws hard ones first.
+const buildQueues = (players, used) => {
+  const dealt = new Set();
+  const drawFor = (player, pool, prefix) => {
+    let avail = pool.filter((q) => !used.has(qKey(q, prefix)) && !dealt.has(qKey(q, prefix)));
+    if (!avail.length) {
+      // Pool fully played through: forget this pool's used marks and start over,
+      // still avoiding questions already dealt in this game.
+      pool.forEach((q) => used.delete(qKey(q, prefix)));
+      avail = pool.filter((q) => !dealt.has(qKey(q, prefix)));
+    }
+    const tiers = player.isAdmin ? ["easy", "normal", "hard"] : ["hard", "normal", "easy"];
+    for (const tier of tiers) {
+      const inTier = avail.filter((q) => difficultyOf(q) === tier);
+      if (inTier.length) {
+        const pick = inTier[Math.floor(Math.random() * inTier.length)];
+        dealt.add(qKey(pick, prefix));
+        used.add(qKey(pick, prefix));
+        return pick;
+      }
+    }
+    const pick = avail[Math.floor(Math.random() * avail.length)];
+    dealt.add(qKey(pick, prefix));
+    used.add(qKey(pick, prefix));
+    return pick;
   };
-  const clubPool = player.club && CLUBS[player.club] ? CLUBS[player.club].questions : null;
-  if (clubPool && !decks.club[player.club]) decks.club[player.club] = shuffle(clubPool);
-  const clubQs = clubPool
-    ? Array.from({ length: CLUB_Q }, () => ({ ...draw(decks.club[player.club], clubPool), cat: "clubq" }))
-    : [];
+
   const mixedPool = QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse");
-  const mixedQs = Array.from({ length: MIXED_Q + (CLUB_Q - clubQs.length) }, () => draw(decks.mixed, mixedPool));
   const careerPool = QUESTIONS.filter((q) => q.cat === "career");
-  const careerQs = Array.from({ length: CAREER_Q }, () => draw(decks.career, careerPool));
-  return [...clubQs, ...mixedQs, ...careerQs];
+
+  for (const player of players) {
+    const clubPool = player.club && CLUBS[player.club] ? CLUBS[player.club].questions : null;
+    const clubQs = clubPool
+      ? Array.from({ length: CLUB_Q }, () => ({ ...drawFor(player, clubPool, player.club), cat: "clubq" }))
+      : [];
+    const mixedQs = Array.from({ length: MIXED_Q + (CLUB_Q - clubQs.length) }, () => drawFor(player, mixedPool, "mixed"));
+    const careerQs = Array.from({ length: CAREER_Q }, () => drawFor(player, careerPool, "career"));
+    player.queue = [...clubQs, ...mixedQs, ...careerQs];
+    player.qIndex = 0;
+  }
 };
 
 const standingsText = (game) => {
@@ -206,7 +283,7 @@ const askQuestion = (sock, groupJid, game, player) => {
     `🎯 @${player.jid.split("@")[0]} (${player.name}), your turn!\n` +
     `⚽ *Question ${player.qIndex + 1}/${TOTAL_Q}* — ${label}\n` +
     `━━━━━━━━━━━━━━━━\n${item.q}\n\n` +
-    `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s).`;
+    `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s). One answer only, choose well!`;
   send(sock, groupJid, text, [player.jid]);
 
   game.timer = setTimeout(() => {
@@ -221,16 +298,10 @@ const askQuestion = (sock, groupJid, game, player) => {
 };
 
 const beginPlay = async (sock, groupJid, game) => {
-  // Shared decks: a question dealt to one player is never dealt to another in this game
-  const decks = {
-    club: {},
-    mixed: shuffle(QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse")),
-    career: shuffle(QUESTIONS.filter((q) => q.cat === "career")),
-  };
-  for (const player of game.players) {
-    player.queue = buildQueue(player, decks);
-    player.qIndex = 0;
-  }
+  // Skip questions this group has already played in earlier games.
+  const used = await loadUsed(groupJid);
+  buildQueues(game.players, used);
+  await saveUsed(groupJid, used);
   const order = game.players.map((p, i) => `${i + 1}. ${p.name}${p.club ? ` (${CLUBS[p.club].label})` : ""}`).join("\n");
   await send(
     sock,
@@ -324,7 +395,7 @@ const handleQuizAnswer = async (sock, msg) => {
     if (game.phase === "joining") {
       if (norm !== "join") return;
       if (game.players.some((p) => p.jid === senderJid)) return;
-      game.players.push({ jid: senderJid, name, club: null, queue: [], qIndex: 0, points: 0, correct: 0 });
+      game.players.push({ jid: senderJid, name, club: null, queue: [], qIndex: 0, points: 0, correct: 0, isAdmin: isAdminMsg(msg) });
       await send(sock, groupJid, `✅ ${name} joined! (${game.players.length} player${game.players.length === 1 ? "" : "s"} in)`);
       return;
     }
@@ -352,18 +423,28 @@ const handleQuizAnswer = async (sock, msg) => {
 
     const item = player.queue[player.qIndex];
     if (!item) return;
-    const correct = isCorrectAnswer(norm, item.a);
-    if (!correct) return; // wrong guesses don't end the turn; the clock does
 
+    // One answer only: the current player's first message is final. Right or
+    // wrong, the question ends there, no changing answers. Non-admin players
+    // are checked strictly (full answer or known abbreviation).
+    const correct = isCorrectAnswer(norm, item.a, !player.isAdmin);
     game.awaiting = false;
     if (game.timer) clearTimeout(game.timer);
+    player.qIndex += 1;
+
+    if (!correct) {
+      await send(sock, groupJid, `❌ *Wrong, ${name}!* The answer was: *${item.a[0]}*`);
+      setTimeout(() => {
+        if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
+      }, NEXT_DELAY_MS);
+      return;
+    }
 
     const elapsed = Date.now() - game.questionStartAt;
     const bonus = elapsed <= SPEED_BONUS_MS ? SPEED_BONUS : 0;
     const points = BASE_POINTS + bonus;
     player.points += points;
     player.correct += 1;
-    player.qIndex += 1;
 
     addQuizPoints(groupJid, senderJid, name, points).catch(() => {});
 
