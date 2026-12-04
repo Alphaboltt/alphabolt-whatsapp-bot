@@ -9,8 +9,17 @@
 // Flashscore has no official API: if its feed token rotates or it blocks us,
 // the ESPN path keeps everything working (verified design, 2026-12-03).
 
+import fs from "fs";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
+import {
+  findTelegramGoalVideo,
+  downloadAndPrepare,
+  baselineTelegramGoals,
+  markSeen as markTelegramSeen,
+  goalCaption,
+  dryRun as telegramDryRun,
+} from "./telegramGoals.js";
 
 const LEAGUES = [
   { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
@@ -564,12 +573,13 @@ const checkHighlights = async () => {
   }
 };
 
-// ---------- in-game goal clips (Alphabolt, 2026-12-03) ----------
-// X blocks bots completely (no free API; Nitter mirrors dead — tested), so
-// after each goal the bot hunts the goal clip on YouTube, where broadcasters
-// (NBC Sports, Sky Sports, league channels) post per-goal clips within
-// minutes, and posts the LINK to the group. Link, not the file: the clips are
-// the broadcasters' copyrighted video, and WhatsApp caps video at 16MB.
+// ---------- in-game goal clips (Alphabolt, 2026-12-03, Telegram 2026-12-04) ----------
+// Primary source since 2026-12-04: public Telegram goal channels (see
+// telegramGoals.js). The bot downloads the real video FILE and sends it to
+// the group, because YouTube search results are often fake. YouTube stays
+// only as a last resort after the Telegram tries are exhausted, still
+// posting a link with its strict filters. X blocks bots completely (no free
+// API; Nitter mirrors dead, tested), so X is not used.
 const CLIP_FIRST_TRY_MS = 90_000;
 const CLIP_RETRY_MS = 2 * 60_000;
 const CLIP_MAX_TRIES = 6;
@@ -620,29 +630,72 @@ const checkClips = async () => {
     const now = Date.now();
     for (const [id, job] of [...pendingClips]) {
       if (now < job.nextTryAt) continue;
-      let video = null;
+      const scoreSnapshot = { home: job.scoreHome, away: job.scoreAway };
+
+      // Telegram first: download the real video file and send the file.
+      let sent = false;
       try {
-        video = await findGoalClip(job.match, job.goal);
-      } catch (err) {
-        console.error("[liveScores] clip search failed:", err.message);
-      }
-      if (video) {
-        pendingClips.delete(id);
-        const sock = getSock();
-        if (!sock?.user) continue;
-        const groups = await enabledGroups();
-        const who = job.goal.player ? `${job.goal.player}${job.goal.minute ? ` (${job.goal.minute})` : ""} — ` : "";
-        const text = `🎥 *Goal video* — ${who}${scoreLine(job.match)}\n${video.url}`;
-        for (const jid of groups) {
-          await sock.sendMessage(jid, { text }).catch((e) =>
-            console.error("[liveScores clip send]", e.message),
-          );
+        const post = await findTelegramGoalVideo(job.match, job.goal, job.goalTimeMs, scoreSnapshot);
+        if (post) {
+          if (telegramDryRun()) {
+            console.log(`[liveScores] telegram goal dry run: ${post.key} for ${job.match.home} vs ${job.match.away}`);
+            await markTelegramSeen(post, { dryRun: true });
+            pendingClips.delete(id);
+            continue;
+          }
+          const sock = getSock();
+          if (sock?.user) {
+            const { filePath } = await downloadAndPrepare(post);
+            try {
+              const groups = await enabledGroups();
+              const buffer = fs.readFileSync(filePath);
+              const caption = goalCaption(job.match, job.goal, post, scoreSnapshot);
+              for (const jid of groups) {
+                await sock
+                  .sendMessage(jid, { video: buffer, mimetype: "video/mp4", caption })
+                  .catch((e) => console.error("[liveScores telegram goal send]", e.message));
+              }
+              await markTelegramSeen(post, { usedFor: `${job.match.home} vs ${job.match.away}` });
+              sent = true;
+              console.log(`[liveScores] telegram goal video posted for ${job.match.home} vs ${job.match.away} from ${post.key}`);
+            } finally {
+              try { fs.unlinkSync(filePath); } catch {}
+            }
+          }
         }
-        console.log(`[liveScores] goal clip posted for ${job.match.home} vs ${job.match.away}`);
+      } catch (err) {
+        console.error("[liveScores] telegram goal failed:", err.message);
+      }
+      if (sent) {
+        pendingClips.delete(id);
+        continue;
+      }
+
+      job.tries += 1;
+      if (job.tries >= CLIP_MAX_TRIES) {
+        // Last resort only: one strict YouTube hunt, link as before.
+        try {
+          const video = await findGoalClip(job.match, job.goal);
+          if (video) {
+            const sock = getSock();
+            if (sock?.user) {
+              const groups = await enabledGroups();
+              const who = job.goal.player ? `${job.goal.player}${job.goal.minute ? ` (${job.goal.minute})` : ""}: ` : "";
+              const text = `🎥 *Goal video*: ${who}${scoreLine(job.match)}\n${video.url}`;
+              for (const jid of groups) {
+                await sock.sendMessage(jid, { text }).catch((e) =>
+                  console.error("[liveScores clip send]", e.message),
+                );
+              }
+              console.log(`[liveScores] youtube goal link posted for ${job.match.home} vs ${job.match.away}`);
+            }
+          }
+        } catch (err) {
+          console.error("[liveScores] clip search failed:", err.message);
+        }
+        pendingClips.delete(id);
       } else {
-        job.tries += 1;
-        if (job.tries >= CLIP_MAX_TRIES) pendingClips.delete(id);
-        else job.nextTryAt = now + CLIP_RETRY_MS;
+        job.nextTryAt = now + CLIP_RETRY_MS;
       }
     }
   } finally {
@@ -689,7 +742,7 @@ const pollOnce = async () => {
       const prev = state.get(m.id);
       if (m.fromFlashscore) await enrichFlashscoreMatch(m, prev);
       updates.push(...diffMatch(prev, m));
-      // New goal(s): start hunting the in-game goal clip on YouTube
+      // New goal(s): start hunting the goal video (Telegram first, YouTube last)
       if (prev && m.goals.length > prev.goals.length) {
         for (const goal of m.goals.slice(prev.goals.length)) {
           pendingClips.set(`clip${++clipSeq}`, {
@@ -697,6 +750,9 @@ const pollOnce = async () => {
             goal,
             tries: 0,
             nextTryAt: Date.now() + CLIP_FIRST_TRY_MS,
+            goalTimeMs: Date.now(),
+            scoreHome: m.homeScore,
+            scoreAway: m.awayScore,
           });
         }
       }
@@ -736,6 +792,12 @@ const startLiveScores = () => {
   pollOnce()
     .then(() => console.log(`[liveScores] started, tracking ${state.size} matches`))
     .catch((e) => console.error("[liveScores] seed failed:", e.message));
+  // Record current Telegram posts so old goal videos can never flood groups.
+  // Delayed: at startup the bot is busy loading and polling, and an
+  // immediate Telegram fetch timed out under that load (2026-12-04).
+  setTimeout(() => {
+    baselineTelegramGoals().catch((e) => console.error("[telegramGoals] baseline failed:", e.message));
+  }, 30_000).unref();
   setInterval(pollOnce, POLL_MS).unref();
   setInterval(checkHighlights, HIGHLIGHT_CHECK_MS).unref();
   setInterval(checkClips, CLIP_CHECK_MS).unref();
