@@ -8,7 +8,7 @@ const FEATURES = {
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],
   only91: ["is91Only", "Only +91 numbers can join"],
   livescore: ["isLiveScoreOn", "Live football score updates (top 5 leagues)"],
-  news: ["isNewsOn", "Daily football news at 8am"],
+  news: ["isNewsOn", "Automated football news (BBC, Sky, ESPN, Romano, Ornstein + more)"],
 };
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {

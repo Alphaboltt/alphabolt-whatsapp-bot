@@ -15,6 +15,7 @@ const createGroupData = async (groupJid, groupMetadata) => {
         isRankNotifOn: false,
         isLiveScoreOn: false,
         isNewsOn: false,
+        newsSettings: { categories: [], rumours: true, breaking: true, maxPerHour: 10, quietFrom: 23, quietUntil: 7 },
         grpName: groupMetadata.subject,
         desc: groupMetadata.desc ? groupMetadata.desc.toString() : "",
         cmdBlocked: [],
