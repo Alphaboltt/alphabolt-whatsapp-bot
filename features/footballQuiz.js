@@ -293,7 +293,7 @@ const askQuestion = (sock, groupJid, game, player) => {
     `🎯 @${player.jid.split("@")[0]} (${player.name}), your turn!\n` +
     `⚽ *Question ${player.qIndex + 1}/${TOTAL_Q}* — ${label}\n` +
     `━━━━━━━━━━━━━━━━\n${item.q}\n\n` +
-    `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s). One answer only, choose well!`;
+    `⏱ ${QUESTION_TIME_MS / 1000} seconds! ${BASE_POINTS} pts (+${SPEED_BONUS} if under ${SPEED_BONUS_MS / 1000}s).${item.cat === "truefalse" ? " One answer only, choose well!" : ""}`;
   send(sock, groupJid, text, [player.jid]);
 
   // Countdown: when 5 seconds remain, tick 5 4 3 2 1 into the group.
@@ -455,10 +455,11 @@ const handleQuizAnswer = async (sock, msg) => {
     const item = player.queue[player.qIndex];
     if (!item) return;
 
-    // One answer only: the current player's first message is final. Right or
-    // wrong, the question ends there, no changing answers. Non-admin players
-    // are checked strictly (full answer or known abbreviation).
+    // True or False: one answer only, the first message is final. Every other
+    // question: wrong guesses don't end the turn, the clock does. Non-admin
+    // players are checked strictly (full answer or known abbreviation).
     const correct = isCorrectAnswer(norm, item.a, !player.isAdmin);
+    if (!correct && item.cat !== "truefalse") return;
     game.awaiting = false;
     clearQuestionTimers(game);
     player.qIndex += 1;
