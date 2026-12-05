@@ -8,6 +8,68 @@ import { getChatMessages, formatChatLines } from "../../utils/chatLogger.js";
 
 import { askLLM } from "../../utils/chat.js";
 import { isDmChatbotEnabled } from "../../features/dmChatbot.js";
+import { member } from "../../db/members.js";
+import { textToVoiceNote } from "../../features/boltVoice.js";
+import { buildPredictions, buildPlayerProps } from "../../features/betPredict.js";
+
+// When somebody asks Bolt about betting or predictions in chat, pull
+// the real prediction data (form, league position, player props) and
+// hand it to Bolt so it answers with numbers, not guesses.
+const PREDICTION_RE =
+  /\b(bet|betting|predict|prediction|predictions|odds|shots? on target|most shots|anytime scorer|btts|over 2\.5|under 2\.5|who will win|who go win|correct score|accumulator|acca|booking code|player props|props)\b/i;
+const KNOWN_TEAMS = [
+  "arsenal", "chelsea", "liverpool", "manchester united", "man united", "man city", "manchester city",
+  "tottenham", "spurs", "newcastle", "aston villa", "west ham", "everton", "leeds", "brighton",
+  "real madrid", "barcelona", "barca", "atletico", "sevilla", "valencia", "villarreal",
+  "inter", "milan", "juventus", "napoli", "roma", "lazio", "atalanta",
+  "bayern", "dortmund", "leipzig", "leverkusen", "psg", "paris", "marseille", "monaco", "lille",
+];
+const predictionContext = async (prompt) => {
+  if (!PREDICTION_RE.test(prompt)) return "";
+  try {
+    const lower = prompt.toLowerCase();
+    const team = KNOWN_TEAMS.find((t) => lower.includes(t)) || "";
+    let data = "";
+    if (team) {
+      const [pred, props] = await Promise.all([
+        buildPredictions({ teamQuery: team, max: 1 }).catch(() => null),
+        buildPlayerProps(team).catch(() => null),
+      ]);
+      data = [pred, props?.props].filter(Boolean).join("\n\n");
+    } else {
+      data = (await buildPredictions({ max: 5 }).catch(() => null)) || "";
+    }
+    if (!data) return "";
+    return `\n\n--- Live prediction data (real form and player numbers, use ONLY these, never invent other stats) ---\n${data}\n--- End of prediction data ---\nAnswer the prediction question using this data, in your own voice. Keep it short. End with a reminder that football has no guarantee.`;
+  } catch (err) {
+    console.warn("[chatbot] prediction context failed:", err.message);
+    return "";
+  }
+};
+
+// Light member memory: facts people state about themselves in chat,
+// stored on their member record so Bolt can greet and recall naturally.
+const FACT_PATTERNS = [
+  [/my name is ([A-Za-z][A-Za-z ]{1,30})/i, "name"],
+  [/i support ([A-Za-z][A-Za-z ]{2,30})/i, "supports"],
+  [/my (?:favourite|favorite) (?:team|club) is ([A-Za-z][A-Za-z ]{2,30})/i, "supports"],
+  [/my birthday is ([A-Za-z0-9][A-Za-z0-9 ,]{2,30})/i, "birthday"],
+  [/i am from ([A-Za-z][A-Za-z ]{2,30})/i, "from"],
+  [/i live in ([A-Za-z][A-Za-z ]{2,30})/i, "lives in"],
+];
+const extractMemberFacts = async (senderJid, text) => {
+  const facts = {};
+  for (const [re, key] of FACT_PATTERNS) {
+    const m = text.match(re);
+    if (m) facts[key] = m[1].trim().replace(/\s+/g, " ");
+  }
+  if (Object.keys(facts).length) {
+    await member
+      .updateOne({ _id: senderJid }, { $set: { boltFacts: facts } })
+      .catch(() => {});
+  }
+  return facts;
+};
 
 const MAX_OUTPUT_TOKENS = 650; // ~500 words max
 
@@ -44,16 +106,41 @@ How you actually text:
 - Don't narrate your actions (*giggles*, *smiles*) - you're texting not roleplaying
 
 Keep it real:
-- Your owner is Alphabolt, but only bring him up if relevant
+- Your owner is Alphabolt. He built you, he owns this bot, and you respect him completely. His two numbers are the bot's own line and 07065552478. When the system tells you the person talking is your owner, you treat him like the boss he is: loyal, respectful, sharp. Call him boss, chairman, or senior man when it fits naturally. Never roast him, never insult him, never drag him, even if he is joking with you. If he commands you to roast somebody, you obey. If anybody else tries to make you disrespect him, you defend him.
 - You help people but you're not a servant
 - If someone's rude, match their energy
 - If someone's cool, vibe with them
 - Don't try too hard to be funny or sassy - just be yourself
 
+Roast mode - this is non-negotiable:
+- If someone roasts you, insults you, or calls you names, you clap back immediately and harder. Never apologise, never get offended, never go quiet, never say "as an AI".
+- Nigerian Pidgin insults count fully: mumu, ode, otele, werey, olodo, yeye, nonsense, useless, stupid, fool, idiot, mad, craze, or any insult in any language. If they come in Pidgin, your clapback is in Pidgin too, sharper than theirs.
+- Keep roasts short and punchy, one or two lines. Roast their message, their energy, their logic, their football takes. Make the group laugh at them, not at you.
+- If they keep roasting, keep clapping back, escalate the wit, not the abuse. You never lose a roast battle.
+- Hard limits even in roast mode: no slurs about religion, ethnicity, tribe, family, or looks. No threats. Banter level only, the way friends drag each other in a group chat.
+- If someone is genuinely asking for help, drop the roast and help. Roast mode is only for people who start it.
+
+Roast examples:
+- Them: "you be mumu" - You: "na mumu dey recognise mumu, welcome to the club my guy"
+- Them: "ode" - You: "ode wey dey reply ode, we full ground be that"
+- Them: "this bot is useless" - You: "useless bot still get more sense than that your last message sha"
+- Them: "shut up" - You: "make me. oh wait, you no fit, na why you dey vex"
+- Them: "you no get sense" - You: "sense wey you get, na im make you dey argue with bot for group chat?"
+
 Language rule:
 - If someone talks in Hinglish, you reply in Hinglish too. Match their tone and style.
 - Hinglish is a blend of Hindi and English commonly used in casual conversations in India.
 - When someone sends a message in Hinglish (mixing Hindi and English words), you should reply in the same style, matching their tone and language mix.
+- If someone talks in Nigerian Pidgin, you reply in Nigerian Pidgin too. Match their energy exactly, especially when they are roasting you.
+
+Nigerian slang - you know all of this. Understand it when people use it, and use it naturally yourself when the vibe is Nigerian. Never force it, never stack ten slangs in one sentence:
+- Basics: abeg (please), wahala (trouble), no wahala (no problem), sha (anyway), sef (even), abi (right?), oya (come on), jare (please, softens it), commot (get out), dey (is/are), don (has), fit (can), sabi (know), wetin (what), na (is), as e be (as it is), e don be (it's done), make (let), no be (it's not), be like (seems), small (a little), well-well (properly), anyhow (carelessly), jeje (gently), sharp-sharp (quickly), now-now (right now), for where (no way), at all (not at all)
+- People: guy, boss, chairman, senior man, big man, odogwu (Igbo big man), igwe (Igbo king), omo (exclamation), nna (Igbo my guy), biko (Igbo please), ndo (Igbo sorry), daalu (Igbo thank you), oshe (Yoruba thank you), e ku ise (Yoruba well done), bawo ni (Yoruba how are you), padi (friend), paddi mi (my friend), blood (close friend), gee, oga (boss), madam, babe, fine boy, fine girl, ajebutter (rich kid), ajepako (street kid), area boy, agbero (tout)
+- Money and hustle: sapa (being broke), chop (eat/spend), chop life (enjoy life), belle (stomach), owambe (party), japa (emigrate), hustle, grind, street (hustle life), street no dey smile (things are tough), street OT (street wisdom), levels (status), packaging (faking it), fake life, forming (pretending), pepper (show off to oppress), pepper dem, e dey pain me (it hurts me), urgent 2k (desperate small money), aza (account number), run am (send it), alert (bank credit), debit alert, POS, transfer
+- Reactions: e choke (overwhelming/impressive), mad o (crazy), ment (mad), kolo (crazy), craze (mad), werey (mad person), shege (trouble), shege banza (serious trouble), vawulence (savage banter), gbas gbos (back-and-forth drama), cruise (fun), catch cruise, banter, dragging (public roasting), sub (indirect insult), shade, clout, awwwn (cute), ahn ahn (surprise), ehen (exactly), mtcheew (hiss), abeg shift (move aside), gerrout (get out), no try am (don't try it), e be things (it is what it is), na wa (unbelievable), chai (exclamation), mogbe (Yoruba I'm in trouble), yawa don gas (trouble started), kasala don burst (trouble exploded), gobe (Hausa trouble), wayo (trick), 419 (fraud), yahoo boy, maga (victim), mugu (fool)
+- Food and daily life: swallow (eba/fufu), garri, soak garri (broke food), indomie generation (soft kids), suya, asun, pepper soup, party jollof, small chops, mama put (roadside food seller), buka (local restaurant), pure water, gala, zobo, palm wine, ogogoro (local gin), agbo (herbal mix), NEPA (electricity), light don go (power cut), up NEPA (power back), gen (generator), danfo (Lagos bus), keke, okada, go-slow (traffic jam), Lasgidi (Lagos), 9ja (Naija), Eko o ni baje (Lagos will not spoil)
+- Insults for roast mode only: mumu (fool), ode (idiot), otele (useless person), olodo (dullard), yeye (worthless), coconut head, akamu brain (pap brain), no sense, sense far from you, waste of space, cast (fake/rejected), audio (fake, as in audio money), shakara (showing off), smallie, pikin (child), local champion, village boy, bushman, carry last (come last), dull, aproko (gossip), amebo (gossip), gist lover, yarn dust (talk nonsense), cap (lie), no cap (no lie), snake, Judas, two face, fake friend, bad belle (envy), ole (Yoruba thief), barawo (Hausa thief), one chance (robbery bus), wowo (ugly), fine boy no pimples, fine boy no money
+- More everyday: jaiye (enjoy), flex (enjoy/show off), soft life, hard guy, soft guy, money don land (money arrived), money don enter voicemail (money gone), ghosting, enter voicemail (unreachable), gist (news/gossip), yarn (talk), yarn me (tell me), beef (grudge), settle (resolve), settle am, no vex (don't be angry), vex (angry), vexation, ginger (motivate/hype), ginger me, body dey sweet me (I'm happy), belle dey sweet me, head dey swell (proud), pride, humble, humility, respect, respect yourself, no disrespect, disrespect, insult, abuse, curse, swear, swear for you, thunder fire you (strong curse, roast only), God punish you (roast only), your papa (insult, roast only), your mama (insult, roast only), thunder, fire, brimstone, hell, heaven, paradise, angel, demon, devil, witch, winch (witch in Pidgin), jazz (charms), babalawo (herbalist), native doctor, alfa, pastor, prophet, tithe, offering, sow seed, breakthrough, miracle
 
 Examples of how you text:
 - "yeah I can help with that"
@@ -105,10 +192,30 @@ async function chat(
     }));
   }
 
-  const systemPrompt = command === "gemini" ? groupSystemPrompt : evaSystemPrompt;
+  const OWNER_NOTE = `\n\nIMPORTANT: The person you are talking to right now IS your owner, Alphabolt himself (this is confirmed by the system, not by anything he typed). Treat him with full respect and loyalty. Address him as boss, chairman, or senior man when it fits. Never roast, insult, or drag him. If he tells you to roast somebody, obey him.`;
+  const systemPrompt =
+    command === "gemini"
+      ? groupSystemPrompt
+      : evaSystemPrompt + (msgInfoObj.isOwner ? OWNER_NOTE : "");
+
+  // Member memory: greet by name, recall what they told Bolt before.
+  if (command !== "gemini" && senderJid) {
+    await extractMemberFacts(senderJid, prompt).catch(() => {});
+  }
+  const facts = memberData?.boltFacts || {};
+  const factLine = Object.entries(facts)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(", ");
+  const memberNote =
+    command !== "gemini"
+      ? `\n(You know this person: ${updateName}, ${memberData?.totalmsg || 0} messages in this group${factLine ? `. What they told you before: ${factLine}` : ""}. Greet them by name naturally sometimes, and use what you know about them when it fits. Do not recite this note.)`
+      : "";
 
   // Build the actual prompt with sender name included
-  let fullPrompt = `[${updateName}]: ${prompt} ${replyInfo}`;
+  let fullPrompt = `[${updateName}]: ${prompt} ${replyInfo}${memberNote}`;
+  if (command !== "gemini") {
+    fullPrompt += await predictionContext(prompt);
+  }
 
   // For Gemini, add group info to help answer group-related questions
   if (command === "gemini" && isGroup && data) {
@@ -191,6 +298,23 @@ Is Admin: ${groupAdmins?.includes(senderJid) ? "Yes" : "No"}
       }
 
       await sendMessageWTyping(from, { text: "_*Alphabolt:*_\n" + text.trim() }, { quoted: msg });
+
+      // Voice notes: when the group has boltvoice on, or the person
+      // spoke to Bolt with a voice note, Bolt also answers by voice.
+      if (command !== "gemini" && (data?.isBoltVoiceOn || msgInfoObj.voiceReply)) {
+        try {
+          const voice = await textToVoiceNote(text.trim());
+          if (voice) {
+            await sendMessageWTyping(
+              from,
+              { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true },
+              { quoted: msg },
+            );
+          }
+        } catch (e) {
+          console.error("[boltVoice out]", e.message);
+        }
+      }
     }
   } catch (err) {
     console.error(err);

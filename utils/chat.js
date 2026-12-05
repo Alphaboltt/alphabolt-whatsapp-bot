@@ -9,7 +9,7 @@ dotenv.config();
 const OLLAMA_URL = "http://127.0.0.1:11434/v1/chat/completions";
 const OLLAMA_MODEL = "wabot";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-const GEMINI_MODEL = "gemini-2.5-flash-lite";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 const POLLINATIONS_MODEL = "openai";
 const POLLINATIONS_MAX_TOKENS = 400; // anonymous tier rejects larger requests
@@ -58,6 +58,66 @@ async function askGemini(messages, maxTokens, reason) {
 }
 
 const hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+
+/**
+ * Vision: one image + text to Gemini (the only vision-capable model in
+ * the chain). Uses the native generateContent endpoint with the
+ * x-goog-api-key header: new-style AQ. keys hang on the OpenAI-compatible
+ * endpoint. Throws when no Gemini key is configured.
+ */
+export async function askVision({ system, text, imageBase64, mime = "image/png", maxTokens = 250 }) {
+  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is not set");
+  const start = Date.now();
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [
+          {
+            parts: [
+              { text },
+              { inlineData: { mimeType: mime, data: imageBase64 } },
+            ],
+          },
+        ],
+        generationConfig: { maxOutputTokens: maxTokens },
+      }),
+      signal: AbortSignal.timeout(45000),
+    },
+  );
+  if (!res.ok) throw new Error(`gemini vision HTTP ${res.status}`);
+  const data = await res.json();
+  const out = data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim();
+  if (!out) throw new Error("gemini vision returned an empty reply");
+  console.log(`[askVision] gemini/${GEMINI_MODEL} ${Date.now() - start}ms`);
+  return out;
+}
+
+/**
+ * Vision fallback on the free Pollinations tier. Its 16,000-character
+ * prompt cap means the image must arrive as a small JPEG (roughly
+ * 160px, low quality) or the request is rejected outright.
+ */
+export async function askVisionFallback({ system, text, imageBase64, maxTokens = 200 }) {
+  const messages = [
+    { role: "system", content: system },
+    {
+      role: "user",
+      content: [
+        { type: "text", text },
+        { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
+      ],
+    },
+  ];
+  const start = Date.now();
+  const out = await complete(POLLINATIONS_URL, POLLINATIONS_MODEL, messages, maxTokens, null, 45000);
+  console.log(`[askVision] pollinations fallback ${Date.now() - start}ms`);
+  return out;
+}
 const hasGroqKey = () => Boolean(process.env.GROQ_API_KEY);
 
 async function askGroq(messages, maxTokens, reason) {

@@ -11,6 +11,7 @@ const createGroupData = async (groupJid, groupMetadata) => {
         isBotOn: false,
         isImgOn: false,
         isChatBotOn: false,
+        isBoltVoiceOn: false,
         is91Only: false,
         isRankNotifOn: false,
         isLiveScoreOn: false,

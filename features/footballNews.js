@@ -24,6 +24,7 @@ import { fileURLToPath } from "url";
 import mdClient from "../db/client.js";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
+import { handleSendError, isDeadGroup, guardedSend } from "../core/sendGuard.js";
 import { PUBLICATIONS, INACTIVE_PUBLICATIONS, journalistFeeds } from "./newsSources.js";
 import {
   CATEGORIES,
@@ -460,11 +461,11 @@ const sendCard = async (sock, groupJid, item, text) => {
   if (item.image && text.length <= 1000) {
     const buf = await downloadImage(item.image);
     if (buf) {
-      await sock.sendMessage(groupJid, { image: buf, caption: text });
+      await guardedSend(sock, "footballNews", groupJid, { image: buf, caption: text });
       return;
     }
   }
-  await sock.sendMessage(groupJid, { text });
+  await guardedSend(sock, "footballNews", groupJid, { text });
 };
 
 // --- Per-group settings ---------------------------------------------------------
@@ -535,6 +536,8 @@ const processItems = async (items, { seedOnly = false } = {}) => {
   if (CONFIG.extraGroupJid && !docs.some((d) => d._id === CONFIG.extraGroupJid)) {
     docs.push({ _id: CONFIG.extraGroupJid });
   }
+  // Groups proven dead by the send guard are skipped for this run.
+  docs = docs.filter((d) => !isDeadGroup(d._id));
 
   for (const item of fresh) {
     const id = articleId(item);
@@ -604,7 +607,7 @@ const processItems = async (items, { seedOnly = false } = {}) => {
         sentTo += 1;
         await new Promise((r) => setTimeout(r, SEND_GAP_MS));
       } catch (err) {
-        console.error("[footballNews send]", err.message);
+        await handleSendError(sock, "footballNews", d._id, err);
       }
     }
     if (sentTo) {

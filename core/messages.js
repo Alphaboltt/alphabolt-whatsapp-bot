@@ -1,5 +1,9 @@
 import dotenv from "dotenv";
 import { isDmChatbotEnabled } from "../features/dmChatbot.js";
+import { handleStickerReply } from "../features/stickerReply.js";
+import { handlePhotoReply } from "../features/photoReply.js";
+import { transcribeVoice } from "../features/boltVoice.js";
+import { downloadMediaMessage } from "baileys";
 dotenv.config();
 
 import messageQueue from "../queue/messageQueue.js";
@@ -359,6 +363,107 @@ const getCommand = async (sock, msg, cache) => {
       }
     }
 
+    // Bolt sticker replies: when the chatbot is ON, Bolt reads the
+    // emotion in a sticker and reacts to it. Same cooldown as text chat.
+    // Group stickers follow the same tag-only rule as text (owner's rule,
+    // 2026-12-05): @mention the bot or reply to its message, else silence.
+    if (!isCmd && type == "stickerMessage" && !msg.key.fromMe) {
+      const stickerBotJids = [sock.user?.id, sock.user?.lid]
+        .filter(Boolean)
+        .map((j) => `${j.split(":")[0].split("@")[0]}@${j.includes("@lid") ? "lid" : "s.whatsapp.net"}`);
+      const sCtx = msg.message?.stickerMessage?.contextInfo;
+      const stickerTagged =
+        !isGroup ||
+        (sCtx &&
+          ((sCtx.mentionedJid || []).some((j) => stickerBotJids.includes(j)) ||
+            (sCtx.participant && stickerBotJids.includes(sCtx.participant))));
+      const stickerChatOn = isGroup
+        ? stickerTagged && Boolean((await getGroupData(from).catch(() => null))?.isChatBotOn)
+        : isOwner && (await isDmChatbotEnabled().catch(() => false));
+      if (stickerChatOn) {
+        const now = Date.now();
+        if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
+          chatCooldowns.set(from, now);
+          handleStickerReply(sock, msg, from, sendMessageWTyping).catch((e) =>
+            console.error("[stickerReply error]", e.message),
+          );
+        }
+      }
+    }
+
+    // Bolt photo replies: tagged photos in bolt-on groups get a reaction.
+    // Tag = @mention in caption context, reply to bot, or caption starting
+    // with "bolt". Same cooldown as text chat.
+    if (!isCmd && type == "imageMessage" && !msg.key.fromMe && isGroup) {
+      const pBotJids = [sock.user?.id, sock.user?.lid]
+        .filter(Boolean)
+        .map((j) => `${j.split(":")[0].split("@")[0]}@${j.includes("@lid") ? "lid" : "s.whatsapp.net"}`);
+      const pCtx = msg.message?.imageMessage?.contextInfo;
+      const pCaption = msg.message?.imageMessage?.caption || "";
+      const photoTagged =
+        /^bolt\b/i.test(pCaption.trim()) ||
+        (pCtx &&
+          ((pCtx.mentionedJid || []).some((j) => pBotJids.includes(j)) ||
+            (pCtx.participant && pBotJids.includes(pCtx.participant))));
+      if (photoTagged && (await getGroupData(from).catch(() => null))?.isChatBotOn) {
+        const now = Date.now();
+        if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
+          chatCooldowns.set(from, now);
+          handlePhotoReply(sock, msg, from, sendMessageWTyping).catch((e) =>
+            console.error("[photoReply error]", e.message),
+          );
+        }
+      }
+    }
+
+    // Bolt voice notes in: a voice note replying to the bot (or from the
+    // owner in DM when DM chat is on) gets transcribed, Bolt answers in
+    // text and voice. Untagged group voice notes stay ignored (tag rule).
+    if (!isCmd && type == "audioMessage" && msg.message?.audioMessage?.ptt && !msg.key.fromMe) {
+      const vBotJids = [sock.user?.id, sock.user?.lid]
+        .filter(Boolean)
+        .map((j) => `${j.split(":")[0].split("@")[0]}@${j.includes("@lid") ? "lid" : "s.whatsapp.net"}`);
+      const vCtx = msg.message?.audioMessage?.contextInfo;
+      const voiceTagged =
+        !isGroup ||
+        (vCtx?.participant && vBotJids.includes(vCtx.participant));
+      const voiceChatOn = isGroup
+        ? voiceTagged && (await getGroupData(from).catch(() => null))?.isChatBotOn
+        : isOwner && (await isDmChatbotEnabled().catch(() => false));
+      if (voiceChatOn) {
+        const now = Date.now();
+        if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
+          chatCooldowns.set(from, now);
+          (async () => {
+            try {
+              const audio = await downloadMediaMessage(msg, "buffer", {});
+              if (!audio?.length) return;
+              const transcript = await transcribeVoice(audio);
+              if (!transcript) return;
+              commandsPublic["bolt"](sock, msg, from, args, {
+                sendMessageWTyping,
+                command: "bolt",
+                updateName:
+                  updateName == "" || updateName == null || updateName == undefined
+                    ? senderData?.username
+                    : updateName,
+                updateId,
+                senderJid,
+                groupMetadata: "",
+                groupAdmins: "",
+                isGroup,
+                evv: transcript,
+                isOwner,
+                voiceReply: true,
+              });
+            } catch (e) {
+              console.error("[boltVoice error]", e.message);
+            }
+          })();
+        }
+      }
+    }
+
     // Return early for non-command sticker and document messages (no further processing needed)
     if (!isCmd && (type == "stickerMessage" || type == "documentMessage")) return;
     //-------------------------------------------------------------------------------------------------------------//
@@ -499,17 +604,34 @@ const getCommand = async (sock, msg, cache) => {
     const isGroupAdmin = groupAdmins?.includes(senderJid) || false;
 
     //--------------------------------------------CHAT-BOT-FEATURE------------------------------------------------//
-    // When the chatbot is ON in a group, it replies to normal chat messages on its
-    // own — no trigger word needed. In DM it auto-replies to the owner only.
+    // When the chatbot is ON in a group, Bolt replies ONLY when tagged:
+    // an @mention of the bot, a reply to one of the bot's messages, or the
+    // "bolt" trigger word. Untagged group messages get no reply (owner's
+    // rule, 2026-12-05). In DM it auto-replies to the owner only.
     // Prefixed commands are never treated as chat. A short per-chat cooldown
     // keeps busy groups from flooding the bot.
+    const botJids = [sock.user?.id, sock.user?.lid]
+      .filter(Boolean)
+      .map((j) => `${j.split(":")[0].split("@")[0]}@${j.includes("@lid") ? "lid" : "s.whatsapp.net"}`);
+    const taggedForBot = (() => {
+      if (/^bolt\b/i.test(body.trim())) return true;
+      const ctx =
+        msg.message?.extendedTextMessage?.contextInfo ||
+        msg.message?.stickerMessage?.contextInfo ||
+        msg.message?.imageMessage?.contextInfo;
+      if (!ctx) return false;
+      const mentioned = ctx.mentionedJid || [];
+      if (mentioned.some((j) => botJids.includes(j))) return true;
+      if (ctx.participant && botJids.includes(ctx.participant)) return true;
+      return false;
+    })();
     const isChatBotOn = groupData ? groupData.isChatBotOn : false;
     const isChatText =
       (type == "conversation" || type == "extendedTextMessage") &&
       !isCmd &&
       /[\p{L}\p{N}]/u.test(body); // skip emoji/punctuation-only messages
     const dmChatOn = !isGroup && isOwner ? await isDmChatbotEnabled() : false;
-    if (isChatText && ((isGroup && isChatBotOn) || dmChatOn)) {
+    if (isChatText && ((isGroup && isChatBotOn && taggedForBot) || dmChatOn)) {
       const now = Date.now();
       if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
         chatCooldowns.set(from, now);

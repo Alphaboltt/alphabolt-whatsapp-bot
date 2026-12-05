@@ -3,6 +3,7 @@ import { getGroupData, group } from "../../db/groupData.js";
 const FEATURES = {
   bot: ["isBotOn", "Bot replies in this group"],
   bolt: ["isChatBotOn", "Bolt AI chat"],
+  boltvoice: ["isBoltVoiceOn", "Bolt replies with voice notes too"],
   img: ["isImgOn", "Image search"],
   autosticker: ["isAutoStickerOn", "Auto sticker from images"],
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],

@@ -2,6 +2,7 @@ import getConnectionUpdate from "./connectionUpdate.js";
 import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
 import { handleQuizAnswer } from "../features/footballQuiz.js";
+import { handleNigeriaQuizAnswer } from "../features/nigeriaQuiz.js";
 import { handleWordGameAnswer } from "../features/wordGame.js";
 import { handleWhoAmIAnswer } from "../features/whoAmI.js";
 import { handleMostLikelyVote } from "../features/mostLikely.js";
@@ -63,6 +64,10 @@ const events = async (sock, startSock, cache) => {
             // Football quiz answers (groups only, fire-and-forget)
             handleQuizAnswer(sock, msg).catch((err) =>
               console.error("[footballQuiz]", err.message)
+            );
+            // Nigeria quiz answers (groups only, fire-and-forget)
+            handleNigeriaQuizAnswer(sock, msg).catch((err) =>
+              console.error("[nigeriaQuiz]", err.message)
             );
             // Word game answers (groups only, fire-and-forget)
             handleWordGameAnswer(sock, msg).catch((err) =>

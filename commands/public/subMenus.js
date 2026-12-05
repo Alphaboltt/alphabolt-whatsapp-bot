@@ -5,6 +5,7 @@ const readMore = more.repeat(4001);
 
 const GAMES = [
   ["quiz", "Football quiz: join, pick your club, 20 questions each"],
+  ["naijaquiz", "Nigeria quiz: 50 questions, 4 rounds, first correct answer wins"],
   ["wordgame", "Word game: random letter, any word starting with it, last one standing"],
   ["whoami", "Guess the footballer or famous person from clues"],
   ["mostlikely", "Most Likely To: tag who fits, bot announces the winner"],

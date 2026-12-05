@@ -418,9 +418,19 @@ const diffMatch = (prev, m) => {
     msgs.push(`❌ *Goal disallowed!* ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
   }
 
+  // Stale-event guard: an event whose minute is far behind the match
+  // clock is an old incident surfacing late (source flip, restart seed
+  // mismatch), not news. Never post it; recordSeenKeys still marks it
+  // seen so it stays buried. 12 minutes of slack covers late feeds.
+  const clockNow = clockMinutes(m);
+  const isStale = (e) => {
+    const em = minuteNum(e.minute);
+    return clockNow != null && em != null && em < clockNow - 12;
+  };
+
   const newReds = m.reds
     .slice(prev.reds.length)
-    .filter((r) => !(r.player && prevSeen.reds.has(eventKey(r))));
+    .filter((r) => !(r.player && prevSeen.reds.has(eventKey(r))) && !isStale(r));
   if (newReds.length) {
     for (const r of newReds) {
       const teamName = r.teamId === m.homeId ? m.home : r.teamId === m.awayId ? m.away : "";
@@ -440,6 +450,7 @@ const diffMatch = (prev, m) => {
     for (const y of curYellows) {
       const key = eventKey(y);
       if (prevSeen.yellows.has(key) || postedNow.has(key)) continue;
+      if (isStale(y)) continue;
       postedNow.add(key);
       const isSecondYellow = (m.reds || []).some((r) => eventKey(r) === key);
       if (isSecondYellow) continue;
@@ -457,6 +468,7 @@ const diffMatch = (prev, m) => {
     for (const p of curMissed) {
       const key = eventKey(p);
       if (prevSeen.missedPens.has(key) || postedNow.has(key)) continue;
+      if (isStale(p)) continue;
       postedNow.add(key);
       const teamName = p.teamId === m.homeId ? m.home : p.teamId === m.awayId ? m.away : "";
       const label = p.saved ? "Penalty saved!" : "Penalty missed!";
@@ -648,10 +660,26 @@ const enrichFlashscoreMatch = async (m, prev) => {
   const totalReds = (m.redHome || 0) + (m.redAway || 0);
   if (!prev) {
     // First sighting: seed silently so old events never flood on restart.
+    // For a match already live, seed from Flashscore incidents too: the
+    // ESPN-only seed uses different event keys (minute formats, missing
+    // names), so the first Flashscore poll after a restart made every
+    // old yellow look new and spammed groups (seen 2026-12-05 14:41).
     m.goals = padToCount(m.espnGoals || [], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
     m.reds = padToCount(m.espnReds || [], totalReds, () => ({ teamId: "", player: "", minute: "" }));
     m.yellows = m.espnYellows || [];
     m.missedPens = m.espnMissedPens || [];
+    if (m.state === "in" && m.fsId) {
+      try {
+        const incidents = await fetchIncidents(m.fsId);
+        if (incidents) {
+          m.yellows = borrowMissing(incidents.yellows, m.espnYellows);
+          m.missedPens = borrowMissing(incidents.missedPens, m.espnMissedPens);
+          m.reds = borrowMissing(incidents.reds, m.espnReds, Math.max(totalReds, incidents.reds.length));
+        }
+      } catch (err) {
+        console.error("[liveScores] seed incidents fetch failed:", err.message);
+      }
+    }
     bumpScoreFromGoals(m);
     return;
   }

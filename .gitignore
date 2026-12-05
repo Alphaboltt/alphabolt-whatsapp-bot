@@ -41,3 +41,8 @@ cache/
 scripts/.google-code
 scripts/consent.log
 *.service
+
+# WhatsApp session backups + runtime data (never publish)
+authstate-backup*.json
+data/
+tunnel-url.txt
