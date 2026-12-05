@@ -12,6 +12,7 @@
 import fs from "fs";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
+import { handleSendError, isDeadGroup, guardedSend } from "../core/sendGuard.js";
 import {
   findTelegramGoalVideo,
   downloadAndPrepare,
@@ -87,9 +88,12 @@ const sameMatch = (a, b) =>
   (tokensOverlap(a.homeFull, b.homeFull) || tokensOverlap(a.awayFull, b.awayFull));
 
 // ---------- ESPN ----------
-const fetchLeague = async (league) => {
+// datesParam (YYYYMMDD) pins the scoreboard to one calendar day. Without
+// it ESPN uses its own (US) day boundary, which leaks tomorrow's fixtures
+// into "today" on Nigerian evenings (seen 2026-12-04).
+const fetchLeague = async (league, datesParam = "") => {
   const res = await fetch(
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.code}/scoreboard`,
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.code}/scoreboard${datesParam ? `?dates=${datesParam}` : ""}`,
     {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       // ESPN's edge 403s bare fetch clients; browser-like headers pass (verified 2026-12-03)
@@ -120,11 +124,36 @@ const parseMatch = (e, league) => {
       ownGoal: /own goal/i.test(d.type?.text || ""),
     }));
   const reds = details
-    .filter((d) => d.redCard || /red card/i.test(d.type?.text || ""))
+    .filter((d) => d.redCard || /red card|second yellow/i.test(d.type?.text || ""))
     .map((d) => ({
       teamId: sideOf(d.team?.id),
       player: d.athletesInvolved?.[0]?.displayName || "",
       minute: d.clock?.displayValue || "",
+    }));
+  // Yellow cards (verified 2026-12-04: yellowCard=true, type "Yellow
+  // Card"). A second yellow arrives as a red only, never both.
+  const yellows = details
+    .filter(
+      (d) =>
+        !d.redCard &&
+        !/second yellow/i.test(d.type?.text || "") &&
+        (d.yellowCard || /yellow card/i.test(d.type?.text || "")),
+    )
+    .map((d) => ({
+      teamId: sideOf(d.team?.id),
+      player: d.athletesInvolved?.[0]?.displayName || "",
+      minute: d.clock?.displayValue || "",
+    }));
+  // Missed/saved penalties: penaltyKick with no score. ESPN's scoreboard
+  // details often omit these (verified 2026-12-04: Malen 53' missing),
+  // so Flashscore incidents are the main source; this catches the rest.
+  const missedPens = details
+    .filter((d) => d.penaltyKick && !(d.scoreValue > 0))
+    .map((d) => ({
+      teamId: sideOf(d.team?.id),
+      player: d.athletesInvolved?.[0]?.displayName || "",
+      minute: d.clock?.displayValue || "",
+      saved: /saved/i.test(d.type?.text || ""),
     }));
 
   const date = c.date || e.date || "";
@@ -146,11 +175,25 @@ const parseMatch = (e, league) => {
     kickoffTs: date ? Math.floor(new Date(date).getTime() / 1000) : 0,
     goals,
     reds,
+    yellows,
+    missedPens,
   };
 };
 
 // ---------- Flashscore ----------
-const FS_HEADERS = { ...BROWSER_HEADERS, "x-fsign": "SW9D1eZo", Referer: "https://www.flashscore.com/" };
+// Cache-busting headers + timestamp query: Flashscore's CDN (varnish)
+// serves a cached snapshot of the main feed with an Age header in the
+// minutes (verified 2026-12-04: clocks frozen across polls while ESPN
+// advanced). The query does not always defeat the cache, so mergeSources
+// also runs a lag guard that trusts ESPN on disagreement. The incidents
+// feed (df_sui) stays fresh and remains the scorer source.
+const FS_HEADERS = {
+  ...BROWSER_HEADERS,
+  "x-fsign": "SW9D1eZo",
+  Referer: "https://www.flashscore.com/",
+  "Cache-Control": "no-cache",
+  Pragma: "no-cache",
+};
 
 // Flashscore feed format: records split by ~, fields by ¬, key÷value.
 const parseFsRecords = (text) =>
@@ -164,7 +207,7 @@ const parseFsRecords = (text) =>
   });
 
 const fetchFlashscore = async () => {
-  const res = await fetch("https://www.flashscore.com/x/feed/f_1_0_3_en_1", {
+  const res = await fetch(`https://www.flashscore.com/x/feed/f_1_0_3_en_1?_=${Date.now()}`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers: FS_HEADERS,
   });
@@ -205,40 +248,71 @@ const fetchFlashscore = async () => {
       kickoffTs,
       goals: [],
       reds: [],
+      yellows: [],
+      missedPens: [],
       fromFlashscore: true,
     });
   }
   return matches;
 };
 
-// Scorer / red-card names for a Flashscore match, from its incident feed.
-// Goal records: IE 3 (Goal) / 10 (Penalty), IF = player, IB = minute,
-// IA = side (1 home, 2 away), INX/IOX = score after the goal.
-const fetchIncidents = async (fsId) => {
-  const res = await fetch(`https://www.flashscore.com/x/feed/df_sui_1_${fsId}`, {
-    signal: AbortSignal.timeout(10_000),
-    headers: FS_HEADERS,
-  });
-  if (!res.ok) throw new Error(`Flashscore incidents HTTP ${res.status}`);
+// Scorer / card names for a Flashscore match, from its incident feed.
+// Verified live 2026-12-04 (Toulouse-PSG, Bayern-Paderborn,
+// Bologna-Roma, Alaves-Espanyol): IE 3 Goal, IE 4 Own goal, IE 10
+// Penalty (scored), IE 11 Penalty missed, IE 1 Yellow Card, IE 2 Red
+// Card. IF = player, IB = minute, IA = side (1 home, 2 away),
+// INX/IOX = score after the goal. A second yellow arrives as a single
+// IE 2 red (Mayulu 56' yellow, 64' red), never as yellow + red.
+const parseIncidents = (text) => {
   const goals = [];
   const reds = [];
-  for (const f of parseFsRecords(await res.text())) {
+  const yellows = [];
+  const missedPens = [];
+  for (const f of parseFsRecords(text)) {
     if (!f.IE) continue;
     const side = f.IA === "1" ? "home" : f.IA === "2" ? "away" : "";
     const label = f.IK || "";
-    if (f.IE === "3" || f.IE === "10" || /goal/i.test(label)) {
+    if (f.IE === "11" || /penalty (missed|saved)/i.test(label)) {
+      missedPens.push({
+        teamId: side,
+        player: f.IF || "",
+        minute: f.IB || "",
+        saved: /saved/i.test(label),
+      });
+    } else if (f.IE === "3" || f.IE === "4" || f.IE === "10" || /goal/i.test(label)) {
+      // INX/IOX = score after this goal (verified in real payloads
+      // 2026-12-04). The incidents feed is fresh even when the main
+      // scoreboard feed is a stale CDN snapshot, so this is the
+      // authoritative score for the GOAL message (2026-12-05 fix:
+      // bot posted "GOAL! Chelsea 0-0 Liverpool" for a 17' scorer).
+      const scoreHome = parseInt(f.INX, 10);
+      const scoreAway = parseInt(f.IOX, 10);
       goals.push({
         teamId: side,
         player: f.IF || "",
         minute: f.IB || "",
         penalty: f.IE === "10" || /penalty/i.test(label),
-        ownGoal: /own goal/i.test(label),
+        ownGoal: f.IE === "4" || /own goal/i.test(label),
+        ...(Number.isFinite(scoreHome) && Number.isFinite(scoreAway)
+          ? { scoreHome, scoreAway }
+          : {}),
       });
-    } else if (/red card|second yellow/i.test(label)) {
+    } else if (f.IE === "2" || /red card|second yellow/i.test(label)) {
       reds.push({ teamId: side, player: f.IF || "", minute: f.IB || "" });
+    } else if (f.IE === "1" || /yellow card/i.test(label)) {
+      yellows.push({ teamId: side, player: f.IF || "", minute: f.IB || "" });
     }
   }
-  return { goals, reds };
+  return { goals, reds, yellows, missedPens };
+};
+
+const fetchIncidents = async (fsId) => {
+  const res = await fetch(`https://www.flashscore.com/x/feed/df_sui_1_${fsId}?_=${Date.now()}`, {
+    signal: AbortSignal.timeout(10_000),
+    headers: FS_HEADERS,
+  });
+  if (!res.ok) throw new Error(`Flashscore incidents HTTP ${res.status}`);
+  return parseIncidents(await res.text());
 };
 
 // Pad goal/red lists with nameless placeholders so counts always match the
@@ -253,48 +327,159 @@ const padToCount = (list, count, make) => {
 // ---------- diff / messages ----------
 const scoreLine = (m) => `${m.home} *${m.homeScore}-${m.awayScore}* ${m.away}`;
 
+// Minute string ("17'", "45+2'") -> numeric minute, null when unknown.
+const minuteNum = (minute) => {
+  const s = String(minute || "").replace(/['\s]/g, "");
+  const mm = s.match(/^(\d+)\+(\d+)$/);
+  if (mm) return parseInt(mm[1], 10) + parseInt(mm[2], 10);
+  const n = parseInt(s, 10);
+  return Number.isFinite(n) ? n : null;
+};
+
+// Score to show on a GOAL message. The scoreboard (m.homeScore/awayScore)
+// comes from Flashscore's main feed, which can be a stale CDN snapshot
+// (2026-12-05: fresh 17' scorer posted as "Chelsea 0-0 Liverpool (12')").
+// Prefer, in order: the incident's own score-after-goal (INX/IOX, fresh
+// feed), then a count of the goals list up to this goal when that count
+// is ahead of the scoreboard, else the scoreboard itself.
+const goalScoreLine = (m, g, idx) => {
+  if (Number.isFinite(g.scoreHome) && Number.isFinite(g.scoreAway)) {
+    return `${m.home} *${g.scoreHome}-${g.scoreAway}* ${m.away}`;
+  }
+  let h = 0;
+  let a = 0;
+  for (let i = 0; i <= idx && i < m.goals.length; i++) {
+    const gg = m.goals[i];
+    // Own goals are credited to the other side.
+    const side = gg.ownGoal
+      ? gg.teamId === "home" ? "away" : gg.teamId === "away" ? "home" : ""
+      : gg.teamId;
+    if (side === "home") h += 1;
+    else if (side === "away") a += 1;
+  }
+  if (h + a > m.homeScore + m.awayScore) return `${m.home} *${h}-${a}* ${m.away}`;
+  return scoreLine(m);
+};
+
+// Already-posted event keys carried on the match state (2026-12-05 fix).
+// Count-growth slicing alone re-posts events when a list shrinks on a
+// source flip (Flashscore incidents <-> ESPN) and later regrows: the
+// same yellow was sliced and posted again. diffMatch records every
+// event key it has seen on m._seenEvents, and pollOnce stores m, so the
+// memory survives list shrink/regrow across polls.
+const EVENT_TYPES = ["goals", "reds", "yellows", "missedPens"];
+const seenKeysOf = (match, type) => {
+  const keys = new Set(match?._seenEvents?.[type] || []);
+  for (const e of match?.[type] || []) keys.add(eventKey(e));
+  return keys;
+};
+const recordSeenKeys = (prev, m) => {
+  const seen = {};
+  for (const type of EVENT_TYPES) {
+    seen[type] = seenKeysOf(prev, type);
+    for (const e of m[type] || []) seen[type].add(eventKey(e));
+  }
+  m._seenEvents = seen;
+};
+
 // Compare previous vs current match state; return update messages (strings).
 const diffMatch = (prev, m) => {
   const msgs = [];
-  if (!prev) return msgs; // first sighting: seed silently, never flood
+  if (!prev) {
+    recordSeenKeys(null, m); // first sighting: seed silently, never flood
+    return msgs;
+  }
+  const prevSeen = {};
+  for (const type of EVENT_TYPES) prevSeen[type] = seenKeysOf(prev, type);
 
   if (prev.state === "pre" && m.state === "in") {
-    msgs.push(`🔴 *LIVE* — ${m.league.flag} ${m.league.name}\n${m.home} vs ${m.away}`);
+    msgs.push(`🔴 *LIVE*: ${m.league.flag} ${m.league.name}\n${m.home} vs ${m.away}`);
   }
 
   // Goals: use the details list so scorer + minute are right even if 2 goals
-  // landed between polls.
+  // landed between polls. Count growth stays the gate (scoreboard-anchored
+  // via padToCount, placeholders included), with a seen-key filter so a
+  // goal that returns after a source-flip shrink never re-posts.
   if (m.goals.length > prev.goals.length) {
-    for (const g of m.goals.slice(prev.goals.length)) {
-      const scorer = g.player ? `\n${g.player}${g.minute ? ` (${g.minute})` : ""}${g.penalty ? " — penalty" : ""}${g.ownGoal ? " — own goal" : ""}` : "";
-      msgs.push(`⚽ *GOAL!* ${scoreLine(m)}${m.clock ? ` — ${m.clock}` : ""}${scorer}\n${m.league.flag} ${m.league.name}`);
-    }
+    const start = prev.goals.length;
+    m.goals.slice(start).forEach((g, i) => {
+      if (g.player && prevSeen.goals.has(eventKey(g))) return;
+      const scorer = g.player ? `\n${g.player}${g.minute ? ` (${g.minute})` : ""}${g.penalty ? ", penalty" : ""}${g.ownGoal ? ", own goal" : ""}` : "";
+      // Drop the scoreboard clock when it is behind the scorer minute:
+      // a stale main-feed clock next to a fresh scorer reads as a bug.
+      const clockMin = clockMinutes(m);
+      const goalMin = minuteNum(g.minute);
+      const clockPart = m.clock && (clockMin == null || goalMin == null || clockMin >= goalMin) ? ` (${m.clock})` : "";
+      msgs.push(`⚽ *GOAL!* ${goalScoreLine(m, g, start + i)}${clockPart}${scorer}\n${m.league.flag} ${m.league.name}`);
+    });
   } else if (m.homeScore + m.awayScore < prev.homeScore + prev.awayScore) {
     msgs.push(`❌ *Goal disallowed!* ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
   }
 
-  if (m.reds.length > prev.reds.length) {
-    for (const r of m.reds.slice(prev.reds.length)) {
+  const newReds = m.reds
+    .slice(prev.reds.length)
+    .filter((r) => !(r.player && prevSeen.reds.has(eventKey(r))));
+  if (newReds.length) {
+    for (const r of newReds) {
       const teamName = r.teamId === m.homeId ? m.home : r.teamId === m.awayId ? m.away : "";
-      msgs.push(`🟥 *Red card!* ${teamName}${r.player ? ` — ${r.player}` : ""}${r.minute ? ` (${r.minute})` : ""}\n${scoreLine(m)}`);
+      msgs.push(`🟥 *Red card!* ${teamName}${r.player ? ` - ${r.player}` : ""}${r.minute ? ` (${r.minute})` : ""}\n${scoreLine(m)}`);
+    }
+  }
+
+  // Yellow cards: key-based dedupe, not list length. The yellows list
+  // has no scoreboard total anchoring it, so it shrinks/regrows when
+  // the source flips between Flashscore incidents and ESPN; any yellow
+  // whose key was already seen (posted or seeded) never posts again.
+  // A second yellow must post as red only: skip any yellow matching a
+  // red on the current list (same player and minute).
+  const curYellows = m.yellows || [];
+  {
+    const postedNow = new Set();
+    for (const y of curYellows) {
+      const key = eventKey(y);
+      if (prevSeen.yellows.has(key) || postedNow.has(key)) continue;
+      postedNow.add(key);
+      const isSecondYellow = (m.reds || []).some((r) => eventKey(r) === key);
+      if (isSecondYellow) continue;
+      const teamName = y.teamId === m.homeId ? m.home : y.teamId === m.awayId ? m.away : "";
+      msgs.push(`🟨 *Yellow card!* ${teamName}${y.player ? ` - ${y.player}` : ""}${y.minute ? ` (${y.minute})` : ""}\n${scoreLine(m)}`);
+    }
+  }
+
+  // Missed/saved penalties: same key-based dedupe as yellows (also no
+  // scoreboard anchor). Scored penalties already post as goals with
+  // the penalty tag, and never appear in missedPens.
+  const curMissed = m.missedPens || [];
+  {
+    const postedNow = new Set();
+    for (const p of curMissed) {
+      const key = eventKey(p);
+      if (prevSeen.missedPens.has(key) || postedNow.has(key)) continue;
+      postedNow.add(key);
+      const teamName = p.teamId === m.homeId ? m.home : p.teamId === m.awayId ? m.away : "";
+      const label = p.saved ? "Penalty saved!" : "Penalty missed!";
+      msgs.push(`❌ *${label}* ${teamName}${p.player ? ` - ${p.player}` : ""}${p.minute ? ` (${p.minute})` : ""}\n${scoreLine(m)}`);
     }
   }
 
   if (m.state === "in" && m.detail === "HT" && prev.detail !== "HT") {
-    msgs.push(`⏸ *Half time* — ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
+    msgs.push(`⏸ *Half time*: ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
   }
 
   if (prev.state !== "post" && m.state === "post") {
-    msgs.push(`🏁 *Full time* — ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
+    msgs.push(`🏁 *Full time*: ${scoreLine(m)}\n${m.league.flag} ${m.league.name}`);
   }
 
+  recordSeenKeys(prev, m);
   return msgs;
 };
 
 const enabledGroups = async () => {
   try {
     const docs = await group.find({ isLiveScoreOn: true }, { projection: { _id: 1 } }).toArray();
-    return docs.map((d) => d._id);
+    // Groups proven dead by the send guard (bot removed, or
+    // announcement-only without admin) are skipped for this run.
+    return docs.map((d) => d._id).filter((jid) => !isDeadGroup(jid));
   } catch (err) {
     console.error("[liveScores] group lookup error:", err.message);
     return [];
@@ -302,6 +487,52 @@ const enabledGroups = async () => {
 };
 
 // ---------- merge Flashscore (primary) + ESPN (enrichment/fallback) ----------
+// Match clock in minutes for cross-source comparison. "45'+3'" counts as
+// 48, half time as 45, full time as 90. Returns null when unknown.
+const clockMinutes = (m) => {
+  if (!m) return null;
+  if (m.state === "post") return 90;
+  if (m.detail === "HT") return 45;
+  const c = (m.clock || "").replace(/'/g, "").trim();
+  const mm = c.match(/^(\d+)\+(\d+)$/);
+  if (mm) return parseInt(mm[1], 10) + parseInt(mm[2], 10);
+  const n = parseInt(c, 10);
+  return Number.isFinite(n) ? n : null;
+};
+
+// Lag guard (2026-12-04): Flashscore's main feed can be a stale CDN
+// snapshot (frozen clocks, missing goals) while ESPN stays fresh. When
+// the two disagree on score, state, or clock by more than 5 minutes,
+// trust ESPN for score/clock/state and keep Flashscore only for scorer
+// incidents (its df_sui feed stays fresh). Disagreements are logged once
+// per signature so the journal shows the fault without 30s spam.
+const lagLogSeen = new Set();
+const applyLagGuard = (fm, em) => {
+  const fsMin = clockMinutes(fm);
+  const esMin = clockMinutes(em);
+  const scoreDiff = fm.homeScore !== em.homeScore || fm.awayScore !== em.awayScore;
+  const stateDiff = fm.state !== em.state;
+  const clockDiff = fsMin != null && esMin != null && Math.abs(fsMin - esMin) > 5;
+  if (!scoreDiff && !stateDiff && !clockDiff) return false;
+  // Signature excludes clocks so a persistently stale feed logs once per
+  // score/state combination instead of once per poll.
+  const sig = `${fm.id}|${fm.homeScore}-${fm.awayScore}|${em.homeScore}-${em.awayScore}|${fm.state}|${em.state}`;
+  if (!lagLogSeen.has(sig)) {
+    lagLogSeen.add(sig);
+    if (lagLogSeen.size > 500) lagLogSeen.clear();
+    console.log(
+      `[liveScores] source disagreement ${fm.home} vs ${fm.away}: Flashscore ${fm.homeScore}-${fm.awayScore} ${fm.state} clock=${fm.clock || "?"} vs ESPN ${em.homeScore}-${em.awayScore} ${em.state} clock=${em.clock || "?"}; trusting ESPN`,
+    );
+  }
+  fm.homeScore = em.homeScore;
+  fm.awayScore = em.awayScore;
+  fm.state = em.state;
+  fm.clock = em.clock;
+  fm.detail = em.detail;
+  fm.trustedEspn = true;
+  return true;
+};
+
 const mergeSources = (fsMatches, espnMatches) => {
   const merged = [];
   const usedEspn = new Set();
@@ -312,12 +543,17 @@ const mergeSources = (fsMatches, espnMatches) => {
       usedEspn.add(em.id);
       alias.set(em.id, fm.id);
       alias.set(fm.id, fm.id);
-      // ESPN enrichment: half-time flag + nicer full names for highlights
-      if (em.detail === "HT") fm.detail = "HT";
       fm.espnGoals = em.goals;
       fm.espnReds = em.reds;
+      fm.espnYellows = em.yellows || [];
+      fm.espnMissedPens = em.missedPens || [];
       if (em.homeFull && em.homeFull.length > fm.homeFull.length) fm.homeFull = em.homeFull;
       if (em.awayFull && em.awayFull.length > fm.awayFull.length) fm.awayFull = em.awayFull;
+      // Lag guard before the HT enrichment below: copying ESPN's HT flag
+      // first would mask a stale Flashscore clock in clockMinutes.
+      applyLagGuard(fm, em);
+      // ESPN enrichment: half-time flag
+      if (em.detail === "HT") fm.detail = "HT";
     }
     merged.push(fm);
   }
@@ -338,21 +574,101 @@ const mergeSources = (fsMatches, espnMatches) => {
   return merged;
 };
 
-// Fill goals/reds for a Flashscore match whose score or red count changed.
+// Fill goals/reds/yellows/missedPens for a Flashscore match from its
+// incident feed, with ESPN lists as fallback and for borrowed names.
+// Yellow and missed-penalty counts have no scoreboard total to compare
+// against, so live matches fetch incidents every poll (the feed is
+// small); finished matches keep the previous lists.
+// Dedupe key: side + normalized minute + surname, so Flashscore
+// "Mayulu S." / "45+2'" and ESPN "Senny Mayulu" / "45'+2'" count as
+// the same event and never double-post. Flashscore names are
+// "Surname I." (surname first, initial last), ESPN names are full
+// "First Surname": when the last token is a single-letter initial,
+// the surname is the first token.
+const eventKey = (g) => {
+  const parts = (g.player || "")
+    .replace(/\./g, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => p.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  const surname =
+    parts.length > 1 && parts[parts.length - 1].length === 1
+      ? parts[0]
+      : parts[parts.length - 1] || "";
+  const minute = String(g.minute || "").replace(/['\s]/g, "");
+  return `${g.teamId || ""}|${minute}|${surname}`;
+};
+
+const borrowMissing = (list, espnList, cap = Infinity) => {
+  if (!espnList?.length) return list;
+  const have = new Set(list.map(eventKey));
+  const out = [...list];
+  for (const g of espnList) {
+    if (out.length >= cap) break;
+    if (!have.has(eventKey(g))) out.push(g);
+  }
+  return out;
+};
+
+// The incidents feed is fresh even when the main scoreboard feed is a
+// stale CDN snapshot, so when the goals list proves a higher score
+// than the scoreboard shows, trust the goals list (2026-12-05: a 17'
+// scorer was posted as 0-0). Never lowers the score: a disallowed
+// goal is handled by the scoreboard total dropping in diffMatch.
+const bumpScoreFromGoals = (m) => {
+  const lastScored = [...(m.goals || [])]
+    .reverse()
+    .find((g) => Number.isFinite(g.scoreHome) && Number.isFinite(g.scoreAway));
+  if (lastScored && lastScored.scoreHome + lastScored.scoreAway > m.homeScore + m.awayScore) {
+    m.homeScore = lastScored.scoreHome;
+    m.awayScore = lastScored.scoreAway;
+    return;
+  }
+  let h = 0;
+  let a = 0;
+  for (const g of m.goals || []) {
+    if (!g.player && !g.teamId) continue; // nameless placeholder
+    const side = g.ownGoal
+      ? g.teamId === "home" ? "away" : g.teamId === "away" ? "home" : ""
+      : g.teamId;
+    if (side === "home") h += 1;
+    else if (side === "away") a += 1;
+  }
+  if (h + a > m.homeScore + m.awayScore) {
+    m.homeScore = h;
+    m.awayScore = a;
+  }
+};
+
 const enrichFlashscoreMatch = async (m, prev) => {
   const totalGoals = m.homeScore + m.awayScore;
   const totalReds = (m.redHome || 0) + (m.redAway || 0);
-  const prevGoals = prev?.goals?.length || 0;
-  const prevReds = prev?.reds?.length || 0;
   if (!prev) {
-    // First sighting: seed counts silently (no incident fetch needed)
-    m.goals = padToCount([], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
-    m.reds = padToCount([], totalReds, () => ({ teamId: "", player: "", minute: "" }));
+    // First sighting: seed silently so old events never flood on restart.
+    m.goals = padToCount(m.espnGoals || [], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
+    m.reds = padToCount(m.espnReds || [], totalReds, () => ({ teamId: "", player: "", minute: "" }));
+    m.yellows = m.espnYellows || [];
+    m.missedPens = m.espnMissedPens || [];
+    bumpScoreFromGoals(m);
     return;
   }
-  if (totalGoals === prevGoals && totalReds === prevReds) {
+  if (m.state === "pre") {
     m.goals = prev.goals;
     m.reds = prev.reds;
+    m.yellows = prev.yellows || [];
+    m.missedPens = prev.missedPens || [];
+    return;
+  }
+  if (m.state === "post" && prev.state === "post") {
+    // Already finished in an earlier poll (or first seen finished after
+    // a restart): keep the seeded lists. Fetching incidents here would
+    // make last night's cards look "new" against the ESPN-only seed and
+    // flood groups the next morning.
+    m.goals = prev.goals;
+    m.reds = prev.reds;
+    m.yellows = prev.yellows || [];
+    m.missedPens = prev.missedPens || [];
     return;
   }
   let incidents = null;
@@ -362,26 +678,28 @@ const enrichFlashscoreMatch = async (m, prev) => {
     console.error("[liveScores] incidents fetch failed:", err.message);
   }
   if (incidents) {
-    m.goals = incidents.goals;
-    m.reds = incidents.reds;
+    m.goals = borrowMissing(incidents.goals, m.espnGoals, Math.max(totalGoals, incidents.goals.length));
+    m.reds = borrowMissing(incidents.reds, m.espnReds, Math.max(totalReds, incidents.reds.length));
+    m.yellows = borrowMissing(incidents.yellows, m.espnYellows);
+    m.missedPens = borrowMissing(incidents.missedPens, m.espnMissedPens);
   } else if (m.espnGoals) {
     m.goals = m.espnGoals;
     m.reds = m.espnReds || [];
+    m.yellows = m.espnYellows || [];
+    m.missedPens = m.espnMissedPens || [];
   } else {
     m.goals = prev.goals;
     m.reds = prev.reds;
+    m.yellows = prev.yellows || [];
+    m.missedPens = prev.missedPens || [];
   }
-  // If the incident feed is short (missing records), borrow scorer names
-  // from ESPN for the newest goals, then pad counts to the scoreboard.
-  if (m.goals.length < totalGoals && m.espnGoals?.length) {
-    const have = new Set(m.goals.map((g) => `${g.minute}|${g.player}`));
-    for (const g of m.espnGoals) {
-      if (m.goals.length >= totalGoals) break;
-      if (!have.has(`${g.minute}|${g.player}`)) m.goals.push(g);
-    }
-  }
+  // Pad goal/red counts to the scoreboard so a dropped incident record
+  // can never hide a goal or red from diffMatch.
   m.goals = padToCount(m.goals, totalGoals, () => ({ teamId: "", player: "", minute: m.clock || "" }));
   m.reds = padToCount(m.reds, totalReds, () => ({ teamId: "", player: "", minute: m.clock || "" }));
+  // Fresh incidents can be ahead of a stale scoreboard snapshot: let
+  // the goals list correct the score (never lowers it).
+  bumpScoreFromGoals(m);
 };
 
 // ---------- highlights (Alphabolt, 2026-12-03) ----------
@@ -555,11 +873,9 @@ const checkHighlights = async () => {
         const sock = getSock();
         if (!sock?.user) continue;
         const groups = await enabledGroups();
-        const text = `🎬 *Highlights* — ${scoreLine(job.match)}\n${video.url}`;
+        const text = `🎬 *Highlights*: ${scoreLine(job.match)}\n${video.url}`;
         for (const jid of groups) {
-          await sock.sendMessage(jid, { text }).catch((e) =>
-            console.error("[liveScores highlights send]", e.message),
-          );
+          await guardedSend(sock, "liveScores highlights", jid, { text });
         }
         console.log(`[liveScores] highlights posted for ${job.match.home} vs ${job.match.away}`);
       } else {
@@ -651,9 +967,7 @@ const checkClips = async () => {
               const buffer = fs.readFileSync(filePath);
               const caption = goalCaption(job.match, job.goal, post, scoreSnapshot);
               for (const jid of groups) {
-                await sock
-                  .sendMessage(jid, { video: buffer, mimetype: "video/mp4", caption })
-                  .catch((e) => console.error("[liveScores telegram goal send]", e.message));
+                await guardedSend(sock, "liveScores telegram goal", jid, { video: buffer, mimetype: "video/mp4", caption });
               }
               await markTelegramSeen(post, { usedFor: `${job.match.home} vs ${job.match.away}` });
               sent = true;
@@ -683,9 +997,7 @@ const checkClips = async () => {
               const who = job.goal.player ? `${job.goal.player}${job.goal.minute ? ` (${job.goal.minute})` : ""}: ` : "";
               const text = `🎥 *Goal video*: ${who}${scoreLine(job.match)}\n${video.url}`;
               for (const jid of groups) {
-                await sock.sendMessage(jid, { text }).catch((e) =>
-                  console.error("[liveScores clip send]", e.message),
-                );
+                await guardedSend(sock, "liveScores clip", jid, { text });
               }
               console.log(`[liveScores] youtube goal link posted for ${job.match.home} vs ${job.match.away}`);
             }
@@ -717,14 +1029,13 @@ const pollOnce = async () => {
       console.error("[liveScores] Flashscore fetch failed:", err.message);
     }
 
+    // All 5 leagues in parallel so one slow league cannot delay the poll.
     const espnMatches = [];
-    for (const league of LEAGUES) {
-      try {
-        espnMatches.push(...(await fetchLeague(league)));
-      } catch (err) {
-        console.error(`[liveScores] ESPN fetch ${league.code} failed:`, err.message);
-      }
-    }
+    const espnResults = await Promise.allSettled(LEAGUES.map((league) => fetchLeague(league)));
+    espnResults.forEach((r, i) => {
+      if (r.status === "fulfilled") espnMatches.push(...r.value);
+      else console.error(`[liveScores] ESPN fetch ${LEAGUES[i].code} failed:`, r.reason?.message || r.reason);
+    });
 
     const mode = fsOk ? "flashscore+espn" : "espn-only";
     if (mode !== lastSourceMode) {
@@ -742,9 +1053,13 @@ const pollOnce = async () => {
       const prev = state.get(m.id);
       if (m.fromFlashscore) await enrichFlashscoreMatch(m, prev);
       updates.push(...diffMatch(prev, m));
-      // New goal(s): start hunting the goal video (Telegram first, YouTube last)
+      // New goal(s): start hunting the goal video (Telegram first, YouTube last).
+      // Seen-key filter mirrors diffMatch so a goal returning after a
+      // source-flip shrink never triggers a duplicate hunt.
       if (prev && m.goals.length > prev.goals.length) {
+        const prevSeenGoals = seenKeysOf(prev, "goals");
         for (const goal of m.goals.slice(prev.goals.length)) {
+          if (goal.player && prevSeenGoals.has(eventKey(goal))) continue;
           pendingClips.set(`clip${++clipSeq}`, {
             match: m,
             goal,
@@ -773,9 +1088,8 @@ const pollOnce = async () => {
 
     for (const text of updates) {
       for (const jid of groups) {
-        await sock.sendMessage(jid, { text }).catch((e) =>
-          console.error("[liveScores send]", e.message),
-        );
+        if (isDeadGroup(jid)) continue;
+        await guardedSend(sock, "liveScores", jid, { text });
       }
     }
   } catch (err) {
@@ -804,6 +1118,11 @@ const startLiveScores = () => {
 };
 
 // On-demand text for the -scores command: today's top-5-league matches.
+// "Today" means the Africa/Lagos calendar day. ESPN's default scoreboard
+// uses a US day boundary and leaks tomorrow's fixtures into Nigerian
+// evenings (seen 2026-12-04), so matches are filtered by WAT kickoff
+// date, and the poller's merged state is preferred so -scores always
+// matches what the groups were posted.
 const formatKickoffWAT = (iso) => {
   if (!iso) return "";
   try {
@@ -818,26 +1137,67 @@ const formatKickoffWAT = (iso) => {
   }
 };
 
+const watDateKey = (ts) => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(ts));
+  const get = (t) => parts.find((p) => p.type === t)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+};
+
+const isTodayWAT = (kickoffTs, nowMs = Date.now()) =>
+  !!kickoffTs && watDateKey(kickoffTs * 1000) === watDateKey(nowMs);
+
+const todayDatesParamWAT = (nowMs = Date.now()) => watDateKey(nowMs).replace(/-/g, "");
+
+const formatScoreLine = (m) => {
+  if (m.state === "pre") return `🕐 ${formatKickoffWAT(m.date)}: ${m.home} vs ${m.away}`;
+  if (m.state === "post") return `🏁 FT: ${m.home} ${m.homeScore}-${m.awayScore} ${m.away}`;
+  const tag = m.detail === "HT" ? "HT" : m.clock || "LIVE";
+  return `🔴 ${tag}: ${m.home} ${m.homeScore}-${m.awayScore} ${m.away}`;
+};
+
 const getTodayScoresText = async () => {
+  const nowMs = Date.now();
+  // Prefer the poller's merged state (same data the groups get).
+  let matches = [...state.values()].filter((m) => isTodayWAT(m.kickoffTs, nowMs));
+  if (!matches.length) {
+    const results = await Promise.allSettled(
+      LEAGUES.map((league) => fetchLeague(league, todayDatesParamWAT(nowMs))),
+    );
+    matches = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    matches = matches.filter((m) => isTodayWAT(m.kickoffTs, nowMs));
+  }
   const sections = [];
   for (const league of LEAGUES) {
-    let matches = [];
-    try {
-      matches = await fetchLeague(league);
-    } catch {
-      continue;
-    }
-    if (!matches.length) continue;
-    const lines = matches.map((m) => {
-      if (m.state === "pre") return `🕐 ${formatKickoffWAT(m.date)} — ${m.home} vs ${m.away}`;
-      if (m.state === "post") return `🏁 FT — ${m.home} ${m.homeScore}-${m.awayScore} ${m.away}`;
-      const tag = m.detail === "HT" ? "HT" : m.clock || "LIVE";
-      return `🔴 ${tag} — ${m.home} ${m.homeScore}-${m.awayScore} ${m.away}`;
-    });
-    sections.push(`${league.flag} *${league.name}*\n${lines.join("\n")}`);
+    const leagueMatches = matches
+      .filter((m) => m.league.code === league.code)
+      .sort((a, b) => (a.kickoffTs || 0) - (b.kickoffTs || 0));
+    if (!leagueMatches.length) continue;
+    sections.push(`${league.flag} *${league.name}*\n${leagueMatches.map(formatScoreLine).join("\n")}`);
   }
   if (!sections.length) return "⚽ No top-5-league matches found for today.";
   return `⚽ *Today's matches* (top 5 leagues)\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
 };
 
-export { startLiveScores, getTodayScoresText, diffMatch, parseMatch, findHighlights, findGoalClip, fetchFlashscore, fetchIncidents, mergeSources };
+export {
+  startLiveScores,
+  getTodayScoresText,
+  diffMatch,
+  parseMatch,
+  findHighlights,
+  findGoalClip,
+  fetchFlashscore,
+  fetchIncidents,
+  parseIncidents,
+  mergeSources,
+  clockMinutes,
+  applyLagGuard,
+  watDateKey,
+  isTodayWAT,
+  todayDatesParamWAT,
+  enrichFlashscoreMatch,
+};
