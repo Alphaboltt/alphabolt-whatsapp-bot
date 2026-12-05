@@ -101,7 +101,10 @@ const liverpoolMatch = {
 check("English Isak post matches", postMatchesGoal(englishPost, liverpoolMatch, { player: "Alexander Isak", minute: "12'" }, Date.parse("2026-09-20T14:49:00+00:00"), { home: 0, away: 1 }));
 
 console.log("== Negative cases must NOT match ==");
-check("wrong scorer and wrong minute rejected", !postMatchesGoal(postMuniz, tottenhamFulham, { player: "Erling Haaland", minute: "45'" }, goalTimeMuniz, { home: 0, away: 1 }));
+// Route 3 (2026-12-05) matches on exact new score + team + goal word even
+// without a scorer name, so "wrong scorer" alone no longer rejects when the
+// snapshot is the true post-goal score. A wrong score still rejects.
+check("wrong scorer, wrong minute and wrong score rejected", !postMatchesGoal(postMuniz, tottenhamFulham, { player: "Erling Haaland", minute: "45'" }, goalTimeMuniz, { home: 1, away: 0 }));
 check("post 2h after goal rejected", !postMatchesGoal({ ...postMuniz, timeMs: goalTimeMuniz + 2 * 3600_000 }, tottenhamFulham, goalMuniz, goalTimeMuniz, { home: 0, away: 1 }));
 check("post before goal rejected", !postMatchesGoal({ ...postMuniz, timeMs: goalTimeMuniz - 3600_000 }, tottenhamFulham, goalMuniz, goalTimeMuniz, { home: 0, away: 1 }));
 check("no-video post rejected", !postMatchesGoal({ ...postMuniz, videoUrl: "" }, tottenhamFulham, goalMuniz, goalTimeMuniz, { home: 0, away: 1 }));
@@ -110,6 +113,36 @@ check("wrong match teams rejected", !postMatchesGoal(postMuniz, bayernMatch, goa
 check("wrong score and no scorer rejected", !postMatchesGoal(
   { ...postMuniz, text: "د 21 جووول فولهام توتنهام [3-0]" },
   tottenhamFulham, { player: "Unknown Player", minute: "21'" }, goalTimeMuniz, { home: 0, away: 1 },
+));
+
+console.log("== Caicedo case (real post 918, 2026-12-05) ==");
+check("Caicedo matches كايسيدو (c/k fold)", scorerMatchesArabic("جووووووووووول 1-0 تشيلسي ضد ليفربول | كايسيدو", ["caicedo"]));
+check("Haaland does not match كايسيدو", !scorerMatchesArabic("جووووووووووول 1-0 تشيلسي ضد ليفربول | كايسيدو", ["haaland"]));
+const chelseaLiverpool = {
+  home: "Chelsea", away: "Liverpool",
+  homeFull: "Chelsea", awayFull: "Liverpool",
+};
+const goalCaicedo = { player: "Caicedo M.", minute: "17'" };
+const goalTimeCaicedo = Date.parse("2026-12-05T12:45:00+00:00");
+const post918 = {
+  key: "Premierleague101/918", channel: "Premierleague101", postId: "918",
+  timeMs: Date.parse("2026-12-05T12:50:20+00:00"),
+  text: "جووووووووووول 1-0 تشيلسي ضد ليفربول | كايسيدو",
+  videoUrl: "https://cdn1.telesco.pe/file/c.mp4", durationSec: 0,
+};
+check("post 918 matches Caicedo 1-0 (route 1 scorer)", postMatchesGoal(post918, chelseaLiverpool, goalCaicedo, goalTimeCaicedo, { home: 1, away: 0 }));
+check("post 918 matches via route 3 (score+team+goal word, scorer unmatchable)", postMatchesGoal(post918, chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 }));
+check("route 3 rejects wrong score", !postMatchesGoal(post918, chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 2, away: 0 }));
+check("route 3 rejects stale 0-0 snapshot", !postMatchesGoal({ ...post918, text: "جووووووووووول 0-0 تشيلسي ضد ليفربول" }, chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 0, away: 0 }));
+check("route 3 rejects wrong teams", !postMatchesGoal(post918, bayernMatch, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 }));
+check("route 3 rejects caption without goal word", !postMatchesGoal({ ...post918, text: "1-0 تشيلسي ضد ليفربول | كايسيدو" }, chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 }));
+check("route 3 accepts Kurdish goal word", postMatchesGoal(
+  { ...post918, key: "NRTGOAL/9999", channel: "NRTGOAL", postId: "9999", text: "گۆڵ 1-0 تشيلسي ليفربول" },
+  chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 },
+));
+check("route 3 accepts Latin goal word", postMatchesGoal(
+  { ...post918, key: "x/1", channel: "x", postId: "1", text: "GOAL! Chelsea 1-0 Liverpool" },
+  chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 },
 ));
 
 console.log("== Caption text ==");

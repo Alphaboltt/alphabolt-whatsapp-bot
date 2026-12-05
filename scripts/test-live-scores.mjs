@@ -11,7 +11,14 @@ import {
   parseMatch,
   parseIncidents,
   enrichFlashscoreMatch,
+  scoreAfterGoal,
+  savePendingClips,
+  loadPendingClips,
+  pendingClips,
 } from "../features/liveScores.js";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import {
   errorDetail,
   isForbiddenError,
@@ -380,6 +387,65 @@ console.log("== Stale scoreboard GOAL + yellow shrink/regrow (2026-12-05) ==");
   // INX/IOX parsed from incident payloads.
   const inc = parseIncidents("IE÷3¬IB÷17'¬IF÷Caicedo M.¬IA÷1¬IK÷Goal¬INX÷1¬IOX÷0");
   check("INX/IOX parsed onto goal", inc.goals[0].scoreHome === 1 && inc.goals[0].scoreAway === 0);
+}
+
+console.log("== Telegram hunt score snapshot (2026-12-05) ==");
+{
+  // Stale scoreboard 0-0, fresh incident carries INX/IOX 1-0: snapshot 1-0.
+  const m = baseMatch({ homeScore: 0, awayScore: 0, goals: [{ teamId: "home", player: "Caicedo M.", minute: "17'", scoreHome: 1, scoreAway: 0 }] });
+  const s = scoreAfterGoal(m, 0);
+  check("snapshot uses incident score-after-goal", s.home === 1 && s.away === 0);
+}
+{
+  // No INX/IOX: count goals up to this goal, per-goal snapshots differ.
+  const m = baseMatch({ homeScore: 2, awayScore: 0, goals: [
+    { teamId: "home", player: "A", minute: "10'" },
+    { teamId: "home", player: "B", minute: "20'" },
+  ] });
+  const s0 = scoreAfterGoal(m, 0);
+  const s1 = scoreAfterGoal(m, 1);
+  check("first of two goals snapshots 1-0", s0.home === 1 && s0.away === 0);
+  check("second goal snapshots 2-0", s1.home === 2 && s1.away === 0);
+}
+{
+  // Placeholder (no side) breaks the count: fall back to scoreboard.
+  const m = baseMatch({ homeScore: 1, awayScore: 0, goals: [{ teamId: "", player: "", minute: "" }] });
+  const s = scoreAfterGoal(m, 0);
+  check("placeholder falls back to scoreboard", s.home === 1 && s.away === 0);
+}
+
+console.log("== Pending clip hunts persist across restart (2026-12-05) ==");
+{
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "pending-clips.json");
+  const backup = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  pendingClips.clear();
+  pendingClips.set("clip9001", {
+    match: baseMatch({}),
+    goal: { player: "Caicedo M.", minute: "17'" },
+    tries: 1,
+    nextTryAt: Date.now() + 60_000,
+    goalTimeMs: Date.now(),
+    scoreHome: 1,
+    scoreAway: 0,
+  });
+  pendingClips.set("clip9002", {
+    match: baseMatch({}),
+    goal: { player: "Old Scorer", minute: "5'" },
+    tries: 0,
+    nextTryAt: Date.now(),
+    goalTimeMs: Date.now() - 2 * 3600_000, // outside the hunt window
+    scoreHome: 1,
+    scoreAway: 0,
+  });
+  savePendingClips();
+  pendingClips.clear(); // simulate restart
+  loadPendingClips();
+  check("fresh hunt restored after restart", pendingClips.has("clip9001"));
+  check("restored hunt keeps score snapshot", pendingClips.get("clip9001")?.scoreHome === 1);
+  check("stale hunt dropped on load", !pendingClips.has("clip9002"));
+  pendingClips.clear();
+  if (backup != null) fs.writeFileSync(file, backup);
+  else fs.writeFileSync(file, "[]");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

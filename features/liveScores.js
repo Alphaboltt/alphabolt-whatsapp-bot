@@ -10,6 +10,8 @@
 // the ESPN path keeps everything working (verified design, 2026-12-03).
 
 import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
 import { handleSendError, isDeadGroup, guardedSend } from "../core/sendGuard.js";
@@ -906,6 +908,100 @@ const pendingClips = new Map();
 let checkingClips = false;
 let clipSeq = 0;
 
+// Pending hunts survive restarts (2026-12-05): they used to live only in
+// memory, so a mid-hunt restart lost the hunt and the startup baseline
+// then marked the goal post seen, permanently unmatchable. Persisted to
+// data/pending-clips.json (same pattern as footballNews seen-set) with a
+// slim match copy: everything checkClips needs, nothing else.
+const PENDING_CLIPS_FILE = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "data",
+  "pending-clips.json",
+);
+const CLIP_HUNT_WINDOW_MS = 40 * 60_000;
+
+const slimMatch = (m) => ({
+  id: m.id,
+  home: m.home,
+  away: m.away,
+  homeFull: m.homeFull,
+  awayFull: m.awayFull,
+  homeId: m.homeId,
+  awayId: m.awayId,
+  homeScore: m.homeScore,
+  awayScore: m.awayScore,
+  league: m.league,
+});
+
+const savePendingClips = () => {
+  try {
+    const jobs = [...pendingClips.entries()].map(([id, job]) => ({
+      id,
+      match: slimMatch(job.match),
+      goal: job.goal,
+      tries: job.tries,
+      nextTryAt: job.nextTryAt,
+      goalTimeMs: job.goalTimeMs,
+      scoreHome: job.scoreHome,
+      scoreAway: job.scoreAway,
+    }));
+    fs.mkdirSync(path.dirname(PENDING_CLIPS_FILE), { recursive: true });
+    fs.writeFileSync(PENDING_CLIPS_FILE, JSON.stringify(jobs));
+  } catch (err) {
+    console.error("[liveScores] pending clips save failed:", err.message);
+  }
+};
+
+const loadPendingClips = () => {
+  try {
+    if (!fs.existsSync(PENDING_CLIPS_FILE)) return;
+    const jobs = JSON.parse(fs.readFileSync(PENDING_CLIPS_FILE, "utf8"));
+    const now = Date.now();
+    for (const job of Array.isArray(jobs) ? jobs : []) {
+      if (!job?.id || !job.match || !job.goal) continue;
+      if (now - (job.goalTimeMs || 0) > CLIP_HUNT_WINDOW_MS) continue; // goal too old
+      if ((job.tries || 0) >= CLIP_MAX_TRIES) continue;
+      pendingClips.set(job.id, job);
+      const seq = parseInt(String(job.id).replace(/\D/g, ""), 10);
+      if (Number.isFinite(seq) && seq > clipSeq) clipSeq = seq;
+    }
+    if (pendingClips.size) {
+      console.log(`[liveScores] restored ${pendingClips.size} pending goal-video hunts`);
+    }
+    savePendingClips(); // rewrite without the dropped hunts
+  } catch (err) {
+    console.error("[liveScores] pending clips load failed:", err.message);
+  }
+};
+
+// Score immediately after the goal at goals[idx], for the Telegram hunt
+// snapshot. The hunt must carry the post-goal score (2026-12-05: the
+// Caicedo hunt was queued with a stale 0-0 from the frozen main feed).
+// Prefer the incident's own score-after-goal (INX/IOX), then a count of
+// the goals list up to this goal when every counted goal has a side,
+// else the (already bumped) scoreboard.
+const scoreAfterGoal = (m, idx) => {
+  const g = m.goals[idx];
+  if (Number.isFinite(g?.scoreHome) && Number.isFinite(g?.scoreAway)) {
+    return { home: g.scoreHome, away: g.scoreAway };
+  }
+  let h = 0;
+  let a = 0;
+  let complete = true;
+  for (let i = 0; i <= idx && i < m.goals.length; i++) {
+    const gg = m.goals[i];
+    const side = gg.ownGoal
+      ? gg.teamId === "home" ? "away" : gg.teamId === "away" ? "home" : ""
+      : gg.teamId;
+    if (side === "home") h += 1;
+    else if (side === "away") a += 1;
+    else complete = false;
+  }
+  if (complete && h + a === idx + 1) return { home: h, away: a };
+  return { home: m.homeScore, away: m.awayScore };
+};
+
 const scorerTokens = (player) => {
   const parts = (player || "").replace(/\./g, "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return [];
@@ -1012,6 +1108,7 @@ const checkClips = async () => {
     }
   } finally {
     checkingClips = false;
+    savePendingClips();
   }
 };
 
@@ -1058,18 +1155,24 @@ const pollOnce = async () => {
       // source-flip shrink never triggers a duplicate hunt.
       if (prev && m.goals.length > prev.goals.length) {
         const prevSeenGoals = seenKeysOf(prev, "goals");
-        for (const goal of m.goals.slice(prev.goals.length)) {
-          if (goal.player && prevSeenGoals.has(eventKey(goal))) continue;
+        const startIdx = prev.goals.length;
+        m.goals.slice(startIdx).forEach((goal, i) => {
+          if (goal.player && prevSeenGoals.has(eventKey(goal))) return;
+          // Per-goal post-goal score, not the raw scoreboard: two goals
+          // between polls must not share one snapshot, and a stale
+          // scoreboard must never queue 0-0 for a real goal.
+          const snap = scoreAfterGoal(m, startIdx + i);
           pendingClips.set(`clip${++clipSeq}`, {
             match: m,
             goal,
             tries: 0,
             nextTryAt: Date.now() + CLIP_FIRST_TRY_MS,
             goalTimeMs: Date.now(),
-            scoreHome: m.homeScore,
-            scoreAway: m.awayScore,
+            scoreHome: snap.home,
+            scoreAway: snap.away,
           });
-        }
+        });
+        savePendingClips();
       }
       // Full time just happened: start hunting for the official highlights
       if (prev && prev.state !== "post" && m.state === "post" && !pendingHighlights.has(m.id)) {
@@ -1102,6 +1205,7 @@ const pollOnce = async () => {
 const startLiveScores = () => {
   if (started) return;
   started = true;
+  loadPendingClips();
   // Seed current state first (no posts), then poll every 30 seconds.
   pollOnce()
     .then(() => console.log(`[liveScores] started, tracking ${state.size} matches`))
@@ -1200,4 +1304,8 @@ export {
   isTodayWAT,
   todayDatesParamWAT,
   enrichFlashscoreMatch,
+  scoreAfterGoal,
+  savePendingClips,
+  loadPendingClips,
+  pendingClips,
 };

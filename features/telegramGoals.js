@@ -191,7 +191,13 @@ const transliterate = (arabicWord) =>
   [...(arabicWord || "")].map((ch) => AR_TO_LATIN[ch] ?? "").join("");
 
 // Fold sounds Arabic cannot separate (f/v, g/gh, w/u, y/i) and drop vowels,
-// leaving a consonant skeleton that survives transliteration.
+// leaving a consonant skeleton that survives transliteration. Latin C folds
+// by sound: soft C (before e/i/y) to s, hard C to k, because Arabic writes
+// the sound it hears, س for soft and ك for hard (2026-12-05: "Caicedo"
+// skeletoned to "ccd" but كايسيدو to "ksd", so the scorer never matched;
+// with the sound fold both sides skeleton to "ksd" exactly). The
+// exact-equality rule for short skeletons stays, keeping false positives
+// out; the score-based routes below cover names this still misses.
 const skeleton = (latin) =>
   (latin || "")
     .toLowerCase()
@@ -201,6 +207,8 @@ const skeleton = (latin) =>
     .replace(/th/g, "t")
     .replace(/ch/g, "c")
     .replace(/zh/g, "z")
+    .replace(/c(?=[eiy])/g, "s")
+    .replace(/c/g, "k")
     .replace(/q/g, "k")
     .replace(/v/g, "f")
     .replace(/w/g, "u")
@@ -369,6 +377,19 @@ const postMatchesGoal = (post, match, goal, goalTimeMs, scoreSnapshot) => {
   );
   if (minuteOk && scoreOk && hasTeam) return true;
 
+  // Route 3 (2026-12-05): the channel's current caption format carries no
+  // minute, just a goal word, the new score, the teams and the scorer
+  // ("جووووووووووول 1-0 تشيلسي ضد ليفربول | كايسيدو"). Exact new score plus
+  // a team plus a goal word inside the time window is strong evidence:
+  // two different goals cannot produce the same new score. The snapshot
+  // must be a post-goal score (total >= 1), never a stale 0-0.
+  const hasGoalWord =
+    /جو+ل/.test(arabic) || // جووول (stretched "goooal")
+    arabic.includes(normArabic("هدف")) || // هدف = goal
+    arabic.includes(normArabic("گۆڵ")) || // Kurdish گۆڵ, folded to كول
+    latin.includes(" goal ");
+  if (scoreOk && hasTeam && hasGoalWord && scoreSnapshot.home + scoreSnapshot.away >= 1) return true;
+
   return false;
 };
 
@@ -434,15 +455,26 @@ const markSeen = async (post, info = {}) => {
   }
 };
 
-// Record everything currently visible so old posts can never be sent.
-// Runs once at startup; goal hunts only match posts after their goal anyway.
+// Record old posts so they can never be sent. Runs once at startup.
+// Posts younger than the match window are left unmarked on purpose
+// (2026-12-05): a restart mid-hunt used to baseline a fresh goal post as
+// seen, making it permanently unmatchable for the hunt that was waiting
+// on it. Fresh posts can only ever match a hunt whose goal is within the
+// window anyway, so leaving them matchable cannot flood groups.
+const BASELINE_AGE_MS = 40 * 60_000;
 const baselineTelegramGoals = async () => {
   if (!enabled()) return;
   for (const channel of channels()) {
     try {
       const posts = await fetchChannelPosts(channel, { fresh: true });
-      for (const post of posts) await markSeen(post, { baseline: true });
-      console.log(`[telegramGoals] baseline ${channel}: ${posts.length} posts recorded`);
+      let marked = 0;
+      for (const post of posts) {
+        if (!post.timeMs || Date.now() - post.timeMs > BASELINE_AGE_MS) {
+          await markSeen(post, { baseline: true });
+          marked += 1;
+        }
+      }
+      console.log(`[telegramGoals] baseline ${channel}: ${marked} old posts recorded, ${posts.length - marked} fresh left matchable`);
     } catch (err) {
       console.error(`[telegramGoals] baseline ${channel} failed:`, err.message);
     }
