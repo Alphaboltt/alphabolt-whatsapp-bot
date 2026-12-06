@@ -1,0 +1,13 @@
+[Unit]
+Description=Redis cache for WhatsApp bot
+After=network.target
+
+[Service]
+Type=simple
+Environment=LD_LIBRARY_PATH=/home/hatch/workspace/redis-pkg/usr/lib/x86_64-linux-gnu
+ExecStart=/home/hatch/workspace/redis-pkg/usr/bin/redis-server /home/hatch/workspace/redis-data/redis.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
