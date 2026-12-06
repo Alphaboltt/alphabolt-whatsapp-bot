@@ -23,6 +23,17 @@ const JOIN_TIME_MS = 90_000;
 const JOIN_REMIND_MS = 10_000;
 const TURN_TOTAL_Q = 50;
 const TURN_MIN_PLAYERS = 2;
+// Per-player difficulty (Alphabolt, 2026-12-06): these numbers always get
+// simple questions / hard questions in turn mode. Matched on the last 10
+// digits of the player's number.
+const EASY_NUMBERS = ["7065552478"];
+const HARD_NUMBERS = ["7060454849"];
+const playerDifficulty = (num) => {
+  const digits = (num || "").replace(/\D/g, "");
+  if (EASY_NUMBERS.some((n) => digits.endsWith(n))) return "easy";
+  if (HARD_NUMBERS.some((n) => digits.endsWith(n))) return "hard";
+  return "any";
+};
 
 const ROUNDS = [
   { cat: "political", label: "🏛️ Political", count: 10 },
@@ -190,14 +201,27 @@ const askNext = async (sock, groupJid, game) => {
 };
 
 // ---------- Type 2: join + turn-by-turn ----------
+// Draw the next question for a player from the shuffled deck, honouring
+// their difficulty (easy/hard numbers). Falls back to any remaining
+// question when their pool is exhausted.
+const pickTurnQuestion = (game, player) => {
+  if (!game.deck.length) return null;
+  const want = playerDifficulty(player.num);
+  let idx = 0;
+  if (want === "easy") idx = game.deck.findIndex((q) => !q.hard);
+  else if (want === "hard") idx = game.deck.findIndex((q) => q.hard);
+  if (idx < 0) idx = 0;
+  return game.deck.splice(idx, 1)[0];
+};
+
 const askTurnQuestion = async (sock, groupJid, game) => {
   if (activeGames.get(groupJid) !== game) return;
-  if (game.qIndex >= game.questions.length) {
+  const player = game.players[game.qIndex % game.players.length];
+  const item = game.qIndex < TURN_TOTAL_Q ? pickTurnQuestion(game, player) : null;
+  if (!item) {
     await endGame(sock, groupJid, game);
     return;
   }
-  const player = game.players[game.qIndex % game.players.length];
-  const item = game.questions[game.qIndex];
   game.current = item;
   game.currentPlayer = player;
   game.awaiting = true;
@@ -206,7 +230,7 @@ const askTurnQuestion = async (sock, groupJid, game) => {
   await send(
     sock,
     groupJid,
-    `🎯 *Q${game.qIndex + 1}/${game.questions.length}* — @${num} (${player.name}), your turn!\n❓ ${item.q}\n⏱️ ${QUESTION_TIME_MS / 1000} seconds!`,
+    `🎯 *Q${game.qIndex + 1}/${TURN_TOTAL_Q}* — @${num} (${player.name}), your turn!\n❓ ${item.q}\n⏱️ ${QUESTION_TIME_MS / 1000} seconds!`,
     [player.jid],
   );
   game.timer = setTimeout(async () => {
@@ -220,13 +244,13 @@ const askTurnQuestion = async (sock, groupJid, game) => {
 
 const beginTurnPlay = async (sock, groupJid, game) => {
   game.phase = "playing";
-  game.questions = shuffle(QUESTIONS).slice(0, TURN_TOTAL_Q);
+  game.deck = shuffle(QUESTIONS);
   game.qIndex = 0;
   const order = game.players.map((p, i) => `${i + 1}. ${p.name}`).join("\n");
   await send(
     sock,
     groupJid,
-    `🏆 *Game on!* ${game.players.length} players, ${game.questions.length} questions, turn by turn.\n` +
+    `🏆 *Game on!* ${game.players.length} players, ${TURN_TOTAL_Q} questions, turn by turn.\n` +
       `Correct = 10 pts (+5 speed bonus under 5 seconds). ${QUESTION_TIME_MS / 1000} seconds per question.\n` +
       `━━━━━━━━━━━━━━━━\n*Turn order:*\n${order}`,
   );
@@ -240,8 +264,8 @@ const startTurnQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) 
     phase: "joining",
     startedBy,
     startedByName,
-    players: [], // { jid, name }
-    questions: [],
+    players: [], // { jid, name, num }
+    deck: [],
     qIndex: 0,
     current: null,
     currentPlayer: null,
@@ -349,7 +373,8 @@ const handleNigeriaQuizAnswer = async (sock, msg) => {
     if (game.mode === "turn" && game.phase === "joining") {
       if (norm !== "join") return;
       if (game.players.some((p) => p.jid === senderJid)) return;
-      game.players.push({ jid: senderJid, name });
+      const num = (msg.key.participantAlt || senderJid).split("@")[0];
+      game.players.push({ jid: senderJid, name, num });
       const left = Math.max(0, Math.round((game.joinEndsAt - Date.now()) / 1000));
       await send(
         sock,
@@ -438,4 +463,5 @@ export {
   getNigeriaQuizStarter,
   handleNigeriaQuizAnswer,
   isNaijaCorrect,
+  playerDifficulty,
 };
