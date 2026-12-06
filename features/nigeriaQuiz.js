@@ -1,6 +1,7 @@
 import QUESTIONS from "./nigeriaQuizQuestions.js";
 import { normalize, isCorrectAnswer } from "./footballQuiz.js";
 import { addNigeriaQuizPoints } from "../db/nigeriaQuizScores.js";
+import mdClient from "../db/client.js";
 import { wasSentByBot } from "../core/socket.js";
 
 // Nigeria Quiz (Alphabolt, 2026-12-05; two modes 2026-12-06). Bank: 100
@@ -113,6 +114,42 @@ const shuffle = (arr) => {
   return a;
 };
 
+// Questions already asked in a group are remembered in MongoDB so a new
+// game never repeats them in that group until the whole pool has been
+// played through (Alphabolt, 2026-12-06: no recycled questions).
+const usedCol = () => mdClient.db("MyBotDataDB").collection("NigeriaQuizUsedQuestions");
+const loadUsed = async (groupJid) => {
+  try {
+    const doc = await usedCol().findOne({ _id: groupJid });
+    return new Set(doc?.used || []);
+  } catch {
+    return new Set();
+  }
+};
+const saveUsed = async (groupJid, used) => {
+  try {
+    await usedCol().updateOne({ _id: groupJid }, { $set: { used: [...used] } }, { upsert: true });
+  } catch (err) {
+    console.error("[nigeriaQuiz used save]", err.message);
+  }
+};
+
+// Draw up to `count` questions from `pool` that this group has not seen.
+// The pool only resets (recycles) when fewer than `minNeeded` unseen
+// questions remain, i.e. the group has played through the whole pool.
+const drawQuestions = async (groupJid, pool, count, minNeeded = count) => {
+  const used = await loadUsed(groupJid);
+  let avail = pool.filter((q) => !used.has(q.q));
+  if (avail.length < minNeeded) {
+    pool.forEach((q) => used.delete(q.q));
+    avail = [...pool];
+  }
+  const picked = shuffle(avail).slice(0, count);
+  picked.forEach((q) => used.add(q.q));
+  await saveUsed(groupJid, used);
+  return picked;
+};
+
 const standingsText = (game, title) => {
   const rows = [...game.scores.values()].sort((a, b) => b.points - a.points || b.correct - a.correct);
   if (!rows.length) return `${title}\nNo points yet.`;
@@ -167,8 +204,9 @@ const askNext = async (sock, groupJid, game) => {
       return;
     }
     game.roundScores = new Map();
-    game.roundQuestions = shuffle(QUESTIONS.filter((q) => q.cat === ROUNDS[game.roundIndex].cat)).slice(
-      0,
+    game.roundQuestions = await drawQuestions(
+      groupJid,
+      QUESTIONS.filter((q) => q.cat === ROUNDS[game.roundIndex].cat),
       ROUNDS[game.roundIndex].count,
     );
     game.qIndex = 0;
@@ -244,7 +282,9 @@ const askTurnQuestion = async (sock, groupJid, game) => {
 
 const beginTurnPlay = async (sock, groupJid, game) => {
   game.phase = "playing";
-  game.deck = shuffle(QUESTIONS);
+  // Whole unseen bank as the deck (difficulty picks draw from it); the
+  // pool only resets once fewer than a full game's worth remains unseen.
+  game.deck = await drawQuestions(groupJid, QUESTIONS, QUESTIONS.length, TURN_TOTAL_Q);
   game.qIndex = 0;
   const order = game.players.map((p, i) => `${i + 1}. ${p.name}`).join("\n");
   await send(
@@ -320,7 +360,11 @@ const startNigeriaQuiz = async (sock, groupJid, { startedBy, startedByName, mode
     startedBy,
     startedByName,
     roundIndex: 0,
-    roundQuestions: shuffle(QUESTIONS.filter((q) => q.cat === ROUNDS[0].cat)).slice(0, ROUNDS[0].count),
+    roundQuestions: await drawQuestions(
+      groupJid,
+      QUESTIONS.filter((q) => q.cat === ROUNDS[0].cat),
+      ROUNDS[0].count,
+    ),
     qIndex: 0,
     current: null,
     awaiting: false,
