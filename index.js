@@ -45,32 +45,41 @@ function _suppressStartupNoise(msg) {
   return false;
 }
 
+// Corrupted Signal session keys surface as repeated "Bad MAC" /
+// "Failed to decrypt" lines. libsignal logs them through console.log /
+// console.info (not console.error), so every override must count them
+// for the self-heal watcher (bug found 2026-12-07: heal never fired).
+const _noteIfDecryptFailure = (...a) => {
+  const s = a.map((x) => String(x?.message || x)).join(" ");
+  if (s.includes("Bad MAC") || s.includes("Failed to decrypt")) {
+    try {
+      noteDecryptFailure();
+    } catch {}
+  }
+};
+
 console.log = (...a) => {
   const s = String(a[0]);
   if (_suppressStartupNoise(s)) return;
+  _noteIfDecryptFailure(...a);
   _log(...a);
   pushLog("info", ...a);
 };
 console.info = (...a) => {
   if (_SESSION_SPAM.some((s) => String(a[0]).startsWith(s))) return;
+  _noteIfDecryptFailure(...a);
   _info(...a);
   pushLog("info", ...a);
 };
 console.warn = (...a) => {
+  _noteIfDecryptFailure(...a);
   _warn(...a);
   pushLog("warn", ...a);
 };
 console.error = (...a) => {
   _error(...a);
   pushLog("error", ...a);
-  // Corrupted Signal session keys surface as repeated "Bad MAC" /
-  // "Failed to decrypt" errors; count them for the self-heal watcher.
-  const s = String(a[0]);
-  if (s.includes("Bad MAC") || s.includes("Failed to decrypt")) {
-    try {
-      noteDecryptFailure();
-    } catch {}
-  }
+  _noteIfDecryptFailure(...a);
 };
 
 import cors from "cors";
