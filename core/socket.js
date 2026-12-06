@@ -50,12 +50,20 @@ let authStateCleanup = null;
 const socket = async () => {
   // fetchLatestBaileysVersion has no timeout; a stalled fetch would wedge
   // startup forever. Race it against a known-good fallback version.
-  const { version, isLatest } = await Promise.race([
+  const fetched = await Promise.race([
     fetchLatestBaileysVersion(),
     new Promise((resolve) =>
       setTimeout(() => resolve({ version: [2, 3000, 1056491763], isLatest: false }), 20000),
     ),
   ]);
+  // WhatsApp's version endpoint can 404 (via proxy), returning a stale cached
+  // build that WA now rejects with 405. Never go below the known-good build.
+  const FALLBACK_VERSION = [2, 3000, 1056491763];
+  const version =
+    !fetched.version || fetched.version[2] < FALLBACK_VERSION[2]
+      ? FALLBACK_VERSION
+      : fetched.version;
+  const isLatest = fetched.isLatest;
   console.log(`using WA v${version.join(".")}, isLatest: ${isLatest}\n`);
 
   // Cleanup previous auth state if exists (prevents memory leak on reconnect)

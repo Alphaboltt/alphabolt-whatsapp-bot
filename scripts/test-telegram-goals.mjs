@@ -4,6 +4,7 @@ import {
   captionMinutes,
   captionScores,
   postMatchesGoal,
+  postMatchesGoalLoose,
   scorerMatchesArabic,
   goalCaption,
 } from "../features/telegramGoals.js";
@@ -144,6 +145,25 @@ check("route 3 accepts Latin goal word", postMatchesGoal(
   { ...post918, key: "x/1", channel: "x", postId: "1", text: "GOAL! Chelsea 1-0 Liverpool" },
   chelseaLiverpool, { player: "Unknown Player", minute: "17'" }, goalTimeCaicedo, { home: 1, away: 0 },
 ));
+
+console.log("== Kudus case (real NRTGOAL post 7194, 2026-12-06) ==");
+const tottenhamArsenal = {
+  home: "Tottenham", away: "Arsenal",
+  homeFull: "Tottenham Hotspur", awayFull: "Arsenal",
+};
+const goalKudus = { player: "Mohammed Kudus", minute: "38'" };
+const goalTimeKudus = Date.parse("2026-12-06T17:08:00+00:00");
+const post7194 = {
+  key: "NRTGOAL/7194", channel: "NRTGOAL", postId: "7194",
+  timeMs: Date.parse("2026-12-06T17:23:17+00:00"),
+  text: "گۆڵە نایابەکەی تۆتنهام لە ئارسناڵ",
+  videoUrl: "https://cdn1.telesco.pe/file/k.mp4", durationSec: 0,
+};
+check("strict routes miss Kurdish team+goalword caption (no score/scorer)", !postMatchesGoal(post7194, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
+check("loose route matches Kurdish team+goalword caption", postMatchesGoalLoose(post7194, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
+check("loose route rejects wrong teams", !postMatchesGoalLoose(post7194, bayernMatch, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
+check("loose route rejects stale 0-0 snapshot", !postMatchesGoalLoose(post7194, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 0, away: 0 }));
+check("loose route rejects caption without goal word", !postMatchesGoalLoose({ ...post7194, text: "تۆتنهام لە ئارسناڵ" }, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
 
 console.log("== Caption text ==");
 const cap = goalCaption(tottenhamFulham, goalMuniz, postMuniz, { home: 0, away: 1 });

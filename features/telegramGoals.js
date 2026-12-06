@@ -393,6 +393,36 @@ const postMatchesGoal = (post, match, goal, goalTimeMs, scoreSnapshot) => {
   return false;
 };
 
+// Loose match (2026-12-06, Alphabolt: "even if in heaven language it should
+// know it's the video, pick it and send"): NRTGOAL captions often carry only
+// a team and the word for goal in Kurdish, no score, minute or scorer
+// (seen live 2026-12-06: post 7194 "گۆڵە نایابەکەی تۆتنهام لە ئارسناڵ" for
+// Kudus 38' Tottenham 1-0 Arsenal, missed by every strict route). Team plus
+// goal word inside the window is accepted ONLY when it is the single loose
+// candidate across all channels, so two simultaneous goals can never cross.
+const postMatchesGoalLoose = (post, match, goal, goalTimeMs, scoreSnapshot) => {
+  if (!post?.videoUrl) return false;
+  if (post.durationSec && post.durationSec > MAX_CLIP_SECONDS) return false;
+  if (!post.timeMs || !goalTimeMs) return false;
+  if (post.timeMs < goalTimeMs - WINDOW_BEFORE_MS) return false;
+  if (post.timeMs > goalTimeMs + WINDOW_AFTER_MS) return false;
+  if ((scoreSnapshot?.home || 0) + (scoreSnapshot?.away || 0) < 1) return false;
+
+  const text = post.text || "";
+  const latin = ` ${normLatin(text)} `;
+  const arabic = normArabic(text);
+  const teamToks = teamTokensOf(match);
+  const hasTeam =
+    teamToks.some((t) => latin.includes(t)) ||
+    teamToks.some((t) => (AR_TEAM_TOKENS[t] || []).some((ar) => arabic.includes(normArabic(ar))));
+  const hasGoalWord =
+    /جو+ل/.test(arabic) ||
+    arabic.includes(normArabic("هدف")) ||
+    arabic.includes(normArabic("گۆڵ")) ||
+    latin.includes(" goal ");
+  return hasTeam && hasGoalWord;
+};
+
 // ---------- fetching ----------
 const cache = new Map(); // channel -> { at, posts }
 
@@ -485,6 +515,7 @@ const baselineTelegramGoals = async () => {
 const findTelegramGoalVideo = async (match, goal, goalTimeMs, scoreSnapshot) => {
   if (!enabled()) return null;
   const candidates = [];
+  const looseCandidates = [];
   for (const channel of channels()) {
     let posts = [];
     try {
@@ -497,12 +528,24 @@ const findTelegramGoalVideo = async (match, goal, goalTimeMs, scoreSnapshot) => 
       if (!post.videoUrl) continue;
       if (await isSeen(post.key)) continue;
       if (postMatchesGoal(post, match, goal, goalTimeMs, scoreSnapshot)) candidates.push(post);
+      else if (postMatchesGoalLoose(post, match, goal, goalTimeMs, scoreSnapshot)) looseCandidates.push(post);
     }
   }
-  if (!candidates.length) return null;
-  // Closest post after the goal wins.
-  candidates.sort((a, b) => a.timeMs - b.timeMs);
-  return candidates[0];
+  if (candidates.length) {
+    // Closest post after the goal wins.
+    candidates.sort((a, b) => a.timeMs - b.timeMs);
+    return candidates[0];
+  }
+  // Loose evidence (team + goal word only) is accepted only when exactly
+  // one post in the window qualifies, so simultaneous goals never cross.
+  if (looseCandidates.length === 1) {
+    console.log(`[telegramGoals] loose match accepted: ${looseCandidates[0].key} for ${match.home} vs ${match.away}`);
+    return looseCandidates[0];
+  }
+  if (looseCandidates.length > 1) {
+    console.log(`[telegramGoals] loose match ambiguous (${looseCandidates.length} posts) for ${match.home} vs ${match.away}, skipping`);
+  }
+  return null;
 };
 
 // ---------- download and size handling ----------
@@ -573,6 +616,7 @@ export {
   captionMinutes,
   captionScores,
   postMatchesGoal,
+  postMatchesGoalLoose,
   scorerMatchesArabic,
   fetchChannelPosts,
   findTelegramGoalVideo,
