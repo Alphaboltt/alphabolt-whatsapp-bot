@@ -132,6 +132,19 @@ const getCommand = async (sock, msg, cache) => {
         const messageType = Object.keys(msgObj)[0];
         const isGroupChat = to.endsWith("@g.us");
 
+        // WhatsApp rejects DM sends addressed to a raw @lid JID with
+        // "not-acceptable" (406) when this device has no session for that
+        // LID (common right after a re-pair). Resolve the phone-number JID
+        // and send to that instead; the chat still lands in the same thread.
+        if (!isGroupChat && isLID(to)) {
+          try {
+            const pn = await getPNFromLID(sock, to);
+            if (pn) to = pn.includes("@") ? pn : `${pn}@s.whatsapp.net`;
+          } catch {
+            // keep the LID; the send below will surface any real error
+          }
+        }
+
         if (mediaTypes.includes(messageType)) {
           if (typeof msgObj[messageType] === "string") {
             try {
