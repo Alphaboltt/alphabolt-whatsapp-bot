@@ -1,5 +1,5 @@
-// Nigeria quiz question bank for Alphabolt Bot.
-// cat: "political" (10), "food" (10), "cultural" (10), "random" (20)
+// Nigeria quiz question bank for Alphabolt Bot (100 questions, 2026-12-06).
+// cat: "political" (25), "food" (25), "cultural" (25), "random" (25)
 // a: accepted answers (normalised before comparing: lowercase, no accents/punctuation)
 
 const QUESTIONS = [
@@ -14,6 +14,21 @@ const QUESTIONS = [
   { cat: "political", q: "Who was Head of State during the Nigerian Civil War (Biafra)?", a: ["yakubu gowon", "gowon"] },
   { cat: "political", q: "In what year did Nigeria become a republic?", a: ["1963"] },
   { cat: "political", q: "Who was Nigeria's longest-serving military ruler?", a: ["yakubu gowon", "gowon"] },
+  { cat: "political", q: "Who amalgamated Northern and Southern Nigeria in 1914?", a: ["lord lugard", "frederick lugard", "lugard"] },
+  { cat: "political", q: "In what year were Northern and Southern Nigeria amalgamated?", a: ["1914"] },
+  { cat: "political", q: "Who was the first female governor in Nigeria?", a: ["virginia etiaba", "etiaba"] },
+  { cat: "political", q: "How many local government areas does Nigeria have?", a: ["774"] },
+  { cat: "political", q: "Who was Head of State when the June 12, 1993 election was annulled?", a: ["ibrahim babangida", "babangida", "ibb"] },
+  { cat: "political", q: "Who won the June 12, 1993 presidential election?", a: ["moshood abiola", "mko abiola", "abiola"] },
+  { cat: "political", q: "In what year did the Nigerian Civil War end?", a: ["1970"] },
+  { cat: "political", q: "Who was the first woman to contest for President of Nigeria?", a: ["sarah jibril", "sarah jibrin"] },
+  { cat: "political", q: "Which military ruler introduced the War Against Indiscipline?", a: ["muhammadu buhari", "buhari"] },
+  { cat: "political", q: "Who was Nigeria's first Chief Justice?", a: ["adetokunbo ademola", "ademola"] },
+  { cat: "political", q: "In what year was the NYSC established?", a: ["1973"] },
+  { cat: "political", q: "Who moved the motion for Nigeria's independence in 1953?", a: ["anthony enahoro", "enahoro"] },
+  { cat: "political", q: "Who was the first military governor of Lagos State?", a: ["mobolaji johnson"] },
+  { cat: "political", q: "What does INEC stand for?", a: ["independent national electoral commission"] },
+  { cat: "political", q: "Who was Nigeria's President from 2015 to 2023?", a: ["muhammadu buhari", "buhari"] },
 
   // ---------- FOOD (10) ----------
   { cat: "food", q: "Which soup is made from melon seeds?", a: ["egusi", "egusi soup"] },
@@ -26,6 +41,21 @@ const QUESTIONS = [
   { cat: "food", q: "Akara is made from what?", a: ["beans", "black eyed peas", "black-eyed peas"] },
   { cat: "food", q: "Which Nigerian dish is rice cooked in a tomato and pepper stew?", a: ["jollof rice", "jollof"] },
   { cat: "food", q: "Gbegiri soup is made from what?", a: ["beans"] },
+  { cat: "food", q: "Which soup is made from bitter leaf?", a: ["ofe onugbu", "bitter leaf soup", "onugbu"] },
+  { cat: "food", q: "Ofada rice is traditionally eaten with which sauce?", a: ["ayamase", "ofada sauce", "designer stew"] },
+  { cat: "food", q: "What is the main ingredient in Okra soup?", a: ["okra", "okro"] },
+  { cat: "food", q: "Abacha (African salad) is made from what?", a: ["cassava"] },
+  { cat: "food", q: "Kuli Kuli is made from what?", a: ["groundnuts", "groundnut", "peanuts", "peanut"] },
+  { cat: "food", q: "Puff Puff is made from what?", a: ["flour", "wheat flour"] },
+  { cat: "food", q: "Which soup is made with oha leaves?", a: ["oha soup", "ofe oha"] },
+  { cat: "food", q: "Eba is made from what?", a: ["garri", "gari", "cassava"] },
+  { cat: "food", q: "Which Northern Nigerian drink is made from millet?", a: ["kunu", "kunu zaki"] },
+  { cat: "food", q: "Which fish is popularly used for pepper soup in the South-South?", a: ["catfish"] },
+  { cat: "food", q: "Edikang Ikong soup is made mainly with which leaves?", a: ["ugu", "pumpkin leaves", "waterleaf", "ugu and waterleaf"] },
+  { cat: "food", q: "Zobo drink is made from what?", a: ["hibiscus", "hibiscus leaves", "sorrel"] },
+  { cat: "food", q: "Amala is made from what?", a: ["yam flour", "elubo", "yam"] },
+  { cat: "food", q: "Kilishi is what kind of food?", a: ["dried meat", "dried beef", "beef jerky", "spiced dried meat"] },
+  { cat: "food", q: "White soup (Ofe Nsala) is thickened with what?", a: ["yam"] },
 
   // ---------- CULTURAL (10) ----------
   { cat: "cultural", q: "The Durbar festival is celebrated mainly in which part of Nigeria?", a: ["north", "northern nigeria", "hausa", "northern"] },
@@ -38,6 +68,21 @@ const QUESTIONS = [
   { cat: "cultural", q: "Which Yoruba deity is the god of thunder and lightning?", a: ["sango", "shango"] },
   { cat: "cultural", q: "The Argungu Fishing Festival is held in which state?", a: ["kebbi"] },
   { cat: "cultural", q: "Which Igbo masquerade festival features ancestral spirits?", a: ["mmanwu", "mmanwu festival"] },
+  { cat: "cultural", q: "What does \"Bawo ni\" mean in Yoruba?", a: ["how are you"] },
+  { cat: "cultural", q: "What does \"Daalu\" mean in Igbo?", a: ["thank you"] },
+  { cat: "cultural", q: "What does \"Nagode\" mean in Hausa?", a: ["thank you"] },
+  { cat: "cultural", q: "Which festival honours the Yoruba river goddess in Osogbo?", a: ["osun osogbo", "osun-osogbo", "osun osogbo festival"] },
+  { cat: "cultural", q: "The Gelede festival belongs to which people?", a: ["yoruba"] },
+  { cat: "cultural", q: "What is the flowing gown worn by Hausa men called?", a: ["babban riga"] },
+  { cat: "cultural", q: "What is the highest traditional title in many Igbo communities?", a: ["eze", "igwe"] },
+  { cat: "cultural", q: "The Ofala festival is celebrated by which people?", a: ["igbo"] },
+  { cat: "cultural", q: "What is the Yoruba god of iron called?", a: ["ogun"] },
+  { cat: "cultural", q: "What is the Igbo New Yam festival called in Igbo?", a: ["iwa ji", "iri ji", "iwaji", "iriji"] },
+  { cat: "cultural", q: "The Ekpe festival is celebrated by which people?", a: ["efik", "ibibio", "efik and ibibio"] },
+  { cat: "cultural", q: "What is the traditional ruler of Oyo called?", a: ["alaafin"] },
+  { cat: "cultural", q: "Which state hosts the Calabar Carnival?", a: ["cross river"] },
+  { cat: "cultural", q: "What does \"Sannu da zuwa\" mean in Hausa?", a: ["welcome"] },
+  { cat: "cultural", q: "The Atilogwu dance belongs to which people?", a: ["igbo"] },
 
   // ---------- RANDOM (20) ----------
   { cat: "random", q: "What is the longest river in Nigeria?", a: ["niger", "river niger"] },
@@ -60,6 +105,11 @@ const QUESTIONS = [
   { cat: "random", q: "Which state has the most local government areas in Nigeria?", a: ["kano"] },
   { cat: "random", q: "Who was the first Nigerian woman to drive a car?", a: ["funmilayo ransome kuti", "funmilayo ransome-kuti", "ransome kuti"] },
   { cat: "random", q: "What is Nigeria's international phone dialling code?", a: ["234", "+234"] },
+  { cat: "random", q: "Which Nigerian state is known as the \"Centre of Commerce\"?", a: ["kano"] },
+  { cat: "random", q: "Which Nigerian footballer won African Footballer of the Year in 1993?", a: ["rashidi yekini", "yekini"] },
+  { cat: "random", q: "Zuma Rock is located in which state?", a: ["niger", "niger state"] },
+  { cat: "random", q: "Who founded Nigeria's first newspaper, Iwe Irohin?", a: ["henry townsend", "townsend"] },
+  { cat: "random", q: "Which Nigerian state produces the most crude oil?", a: ["akwa ibom"] },
 ];
 
 export default QUESTIONS;

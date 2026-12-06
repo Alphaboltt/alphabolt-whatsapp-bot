@@ -15,19 +15,16 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
   const sub = (args[0] || "").toLowerCase();
 
-  if (sub === "help") {
+  if (sub === "help" || sub === "") {
     const text =
-      `🇳🇬 *Nigeria Quiz*\n━━━━━━━━━━━━━━━━\n` +
-      `${prefix}naijaquiz — start a game. Anyone can answer, first correct answer wins the points.\n` +
-      `4 rounds, 50 questions total:\n` +
-      `• 🏛️ Political (10)\n` +
-      `• 🍲 Food (10)\n` +
-      `• 🎭 Cultural (10)\n` +
-      `• 🎲 Random (20)\n\n` +
+      `🇳🇬 *Nigeria Quiz* — 100 questions in the bank!\n━━━━━━━━━━━━━━━━\n` +
+      `*Type 1 — Race:* ${prefix}naijaquiz race\n` +
+      `Everyone answers at once, first correct answer wins the points. 4 rounds: 🏛️ Political (10) • 🍲 Food (10) • 🎭 Cultural (10) • 🎲 Random (20)\n\n` +
+      `*Type 2 — Turn by turn:* ${prefix}naijaquiz join\n` +
+      `Type *join* during the 90-second join phase (the bot tags everyone every 10 seconds), then 50 questions are asked one player at a time, in join order.\n\n` +
       `${prefix}naijaquiz top — all-time leaderboard\n` +
       `${prefix}naijaquiz stop — end the current game\n\n` +
-      `Correct answer = 10 pts (+5 speed bonus if under 5 seconds). 20 seconds per question.\n` +
-      `Round winners and standings are posted after every round.`;
+      `Correct answer = 10 pts (+5 speed bonus if under 5 seconds). 20 seconds per question.`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
 
@@ -60,12 +57,14 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   }
 
   if (isNigeriaQuizActive(from)) {
-    return sendMessageWTyping(from, { text: `🇳🇬 A Nigeria quiz is already running! Just answer the questions, or use ${prefix}naijaquiz stop to end it.` }, { quoted: msg });
+    return sendMessageWTyping(from, { text: `🇳🇬 A Nigeria quiz is already running! Join in or use ${prefix}naijaquiz stop to end it.` }, { quoted: msg });
   }
 
+  const mode = ["join", "turn", "2"].includes(sub) ? "turn" : "race";
   const res = await startNigeriaQuiz(sock, from, {
     startedBy: senderJid,
     startedByName: updateName,
+    mode,
   });
   if (!res.ok) {
     return sendMessageWTyping(from, { text: "❎ Could not start the Nigeria quiz. Try again." }, { quoted: msg });
@@ -74,7 +73,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["naijaquiz", "nigeriaquiz", "naija"],
-  desc: "Nigeria quiz game for the group: 50 questions in 4 rounds, first correct answer wins.",
-  usage: "naijaquiz [top|stop|help]",
+  desc: "Nigeria quiz game for the group: 100-question bank, two modes. -naijaquiz race (first correct answer wins) or -naijaquiz join (type join, then turn-by-turn questions).",
+  usage: "naijaquiz [race|join|top|stop|help]",
   handler,
 });
