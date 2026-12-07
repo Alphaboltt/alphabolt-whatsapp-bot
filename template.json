@@ -28,8 +28,7 @@
           "required": true
         },
         "CONTACT_SAVER_ENABLED": {
-          "default": "false",
-          "description": "Set true to auto-save new DM senders to Google Contacts.",
+          "description": "Set true to auto-save new DM senders to Google Contacts. Leave blank for the code default (on when a Google refresh token is set).",
           "required": false
         },
         "CONTACT_TAG": {
@@ -65,6 +64,14 @@
           "description": "Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.",
           "required": false
         },
+        "GEMINI_API_KEY": {
+          "description": "Gemini API key (aistudio.google.com/apikey). Backup AI if Groq is unset.",
+          "required": false
+        },
+        "HOST_URL": {
+          "description": "Public URL of the app, no trailing slash. Needed for Google login (OAuth callback is <HOST_URL>/auth/google/callback).",
+          "required": false
+        },
         "MODERATORS": {
           "description": "Moderator WhatsApp numbers, comma-separated, country code + digits.",
           "required": false
@@ -88,6 +95,18 @@
         },
         "REMOVE_BG_KEY": {
           "description": "remove.bg API key for the removebg command.",
+          "required": false
+        },
+        "REDIS_URL": {
+          "description": "Redis URL for the group metadata cache (e.g. Upstash rediss://...). Optional; the bot uses in-memory caches without it.",
+          "required": false
+        },
+        "SEARCH_ENGINE_KEY": {
+          "description": "Programmable Search Engine ID for the image search command.",
+          "required": false
+        },
+        "SESSION_ID": {
+          "description": "One-time session import (ALPHABOLT~... from the pair page or a dashboard export). Only used when the bot has no session yet. Remove it after the first successful start.",
           "required": false
         },
         "SESSION_SECRET": {

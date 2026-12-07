@@ -45,6 +45,22 @@
       "description": "Free Groq API key for the AI chatbot (console.groq.com > API Keys). Optional but recommended.",
       "required": false
     },
+    "GEMINI_API_KEY": {
+      "description": "Gemini API key (aistudio.google.com/apikey). Backup AI if Groq is unset. Optional.",
+      "required": false
+    },
+    "HOST_URL": {
+      "description": "Public URL of the app, no trailing slash, e.g. https://my-app.herokuapp.com. Needed for Google login (OAuth callback is <HOST_URL>/auth/google/callback). Optional if you do not use Google login.",
+      "required": false
+    },
+    "REDIS_URL": {
+      "description": "Redis URL for the group metadata cache (e.g. Upstash rediss://...). Optional; the bot uses in-memory caches without it.",
+      "required": false
+    },
+    "SESSION_ID": {
+      "description": "One-time session import (ALPHABOLT~... from the pair page or a dashboard export). Only used when the bot has no session yet. Remove it after the first successful start. Optional.",
+      "required": false
+    },
     "MODERATORS": {
       "description": "Moderator WhatsApp numbers, comma-separated, country code + digits.",
       "required": false

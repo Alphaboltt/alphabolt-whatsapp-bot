@@ -41,6 +41,9 @@ cache/
 scripts/.google-code
 scripts/consent.log
 *.service
+# ... except the deploy units, which ARE tracked: deploy/systemd/ is the
+# reinstall source of truth for the live machine (see DEPLOYMENT.md).
+!deploy/systemd/*.service
 
 # WhatsApp session backups + runtime data (never publish)
 authstate-backup*.json

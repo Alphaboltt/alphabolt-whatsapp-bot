@@ -28,8 +28,23 @@ backups/*
 !backups/.gitkeep
 
 # ── Auth / session (generated at runtime) ─────────────────────────────────────
+# data/ holds the file session store (data/session) and the generated
+# dashboard secret (data/.session-secret) when SESSION_SECRET is unset.
+# authstate-backup-*.json are old session dumps. None of these may ever
+# be baked into a published image.
+data/
+authstate-backup*.json
+.admin-password.txt
 auth_info_baileys/
 test.js
+
+# ── Systemd units (reinstall source lives in deploy/systemd/) ────────────────
+*.service
+
+# ── Local runtime dirs ────────────────────────────────────────────────────────
+tmp/
+cache/
+tunnel-url.txt
 
 # ── Git ───────────────────────────────────────────────────────────────────────
 .git

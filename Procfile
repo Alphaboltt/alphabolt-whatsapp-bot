@@ -1,1 +1,1 @@
-web: bun index.js
+web: bun --smol index.js

@@ -68,7 +68,7 @@ case "${1:-help}" in
     ps)
         $DC ps ;;
     health)
-        PORT="$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2)"; PORT="${PORT:-8080}"
+        PORT="$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2)"; PORT="${PORT:-8000}"
         curl -fsS "http://localhost:${PORT}/health" && echo "  ✓ healthy" || echo "  ✗ no response" ;;
     shell)
         docker exec -it "$CTR" bash ;;
@@ -85,7 +85,7 @@ case "${1:-help}" in
         # Installs Nginx, drops the conf with the right domain, enables it.
         command -v nginx >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y nginx; }
         sudo cp deploy/nginx/wabot.conf /etc/nginx/sites-available/wabot.conf
-        sudo sed -i "s/subdomain\.domain\.com/${DOMAIN}/g" /etc/nginx/sites-available/wabot.conf
+        sudo sed -i "s/your-domain\.example\.com/${DOMAIN}/g" /etc/nginx/sites-available/wabot.conf
         sudo ln -sf /etc/nginx/sites-available/wabot.conf /etc/nginx/sites-enabled/wabot.conf
         sudo rm -f /etc/nginx/sites-enabled/default
         sudo nginx -t && sudo systemctl reload nginx

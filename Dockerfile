@@ -48,7 +48,10 @@ RUN mkdir -p temp && chown -R bun:bun /app/temp
 
 ENV NODE_ENV=production
 
-EXPOSE 8080
+# The bot listens on PORT, default 8000 in index.js. Cloud hosts inject
+# PORT themselves; docker-compose sets it to 8080. EXPOSE only documents
+# the default, so it must match the code, not the compose override.
+EXPOSE 8000
 
 # Start as root only to fix ownership of the (possibly root-owned, pre-existing) temp volume, then drop to the
 # unprivileged "bun" user. If setpriv is missing it falls back to running as root instead of failing to start.

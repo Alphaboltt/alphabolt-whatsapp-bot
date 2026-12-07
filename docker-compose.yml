@@ -18,7 +18,6 @@ services:
       - YTDL_EXTRACTOR_ARGS=youtube:player_client=default,web
     volumes:
       - bot-temp:/app/temp
-      - bot-metrics:/app/performance-metrics.json
     networks:
       - bot-network
     mem_limit: 1g
@@ -48,5 +47,4 @@ networks:
 
 volumes:
   bot-temp:
-  bot-metrics:
   bot-mongo:

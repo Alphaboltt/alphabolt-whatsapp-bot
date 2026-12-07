@@ -1,0 +1,44 @@
+# deploy/systemd/whatsapp-bot.service
+#
+# Systemd unit for the bot itself. This file is the reinstall source of
+# truth: on Alphabolt's live machine the units live in /etc/systemd/system
+# and do NOT survive a machine replacement, so a replacement reinstalls
+# from this folder (see install.sh in this folder and DEPLOYMENT.md).
+#
+# This copy is Alphabolt's live setup, so it has his machine's paths in
+# it. On another machine, change these lines before installing:
+#   WorkingDirectory -> the folder you cloned the repo into
+#   ExecStart        -> the path to your bun binary (run `which bun`)
+#   TMPDIR           -> a temp folder inside the repo (or delete the line)
+#   https_proxy / HTTPS_PROXY / SSL_CERT_FILE / NODE_EXTRA_CA_CERTS
+#                    -> delete these four lines unless your host sits
+#                       behind the same egress proxy. On a normal VPS
+#                       the bot reaches the internet directly.
+#   HOME             -> the home directory of the user running the bot
+# The unit runs as root unless you add a User= line. Add one if your
+# setup runs the bot as a normal user, and make sure that user owns the
+# repo folder and the MongoDB data directory.
+[Unit]
+Description=WhatsApp Bot MultiDevice (Baileys)
+After=network.target mongod-wa.service
+Requires=mongod-wa.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/whatsapp-bot-multidevice
+Environment=https_proxy=http://hatch-egress-proxy:3128
+Environment=HTTPS_PROXY=http://hatch-egress-proxy:3128
+# The egress proxy TLS-intercepts some hosts (BBC, Sky, Google News) with its
+# own CA (hatch-egress-ca.crt, in the system bundle). Bun fetch needs the
+# system bundle pointed out or those fetches fail (found 2026-12-03).
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+Environment=NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+Environment=HOME=/home/hatch
+Environment=TMPDIR=/home/hatch/workspace/whatsapp-bot-multidevice/tmp
+Environment=PATH=/opt/hatch-image/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/hatch-image/bin/bun index.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

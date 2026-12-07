@@ -78,6 +78,8 @@ Run your own copy on your own WhatsApp number, on any host you like. The bot nee
 
 Click the button, fill in the variables, and deploy. Railway builds from the `Dockerfile` (`railway.json` is already set up). Then generate a public domain under **Settings → Networking** and pair your number (steps below).
 
+Note: this button is for other deployers. Alphabolt himself cannot use Railway, his account was banned, so he deploys on Render instead.
+
 Already created the project from GitHub and the Variables tab is empty? Use the **Raw Editor** (Variables → Raw Editor) and paste the block below, replacing the four `CHANGE_ME` values (SESSION_SECRET can stay blank — the bot generates one itself). Every other variable is optional and can be added later.
 
 ```env
@@ -86,6 +88,7 @@ MY_NUMBER=CHANGE_ME_owner_number_country_code_digits
 BOT_NUMBER=CHANGE_ME_bot_number_country_code_digits
 ADMIN_PASSWORD=CHANGE_ME_dashboard_password
 SESSION_SECRET=
+SESSION_ID=
 PREFIX=-
 GROQ_API_KEY=
 MODERATORS=
@@ -142,14 +145,14 @@ These two have no one-click button. They are panels where you create a server, u
 3. Create your server:
    - **Bot Hosting:** sign in at [bot-hosting.net](https://bot-hosting.net), create a new Node.js deployment, pick GitHub as the source, and import this repo. Set the runtime to Bun and the entry file to `index.js`.
    - **Katabump:** sign in at [dashboard.katabump.com](https://dashboard.katabump.com), create a new Node.js server, then upload the repo zip (or connect your GitHub fork) and extract it. Set the start command to `node index.js`.
-4. Add your variables in the panel (same list as the table below). If the panel gives you a port, set `PORT` to it.
+4. Add your variables in the panel (same list as the table below). If the panel gives you a port, set `PORT` to it. Bot Hosting already hands the bot its port as `SERVER_PORT`, so there is nothing to set there.
 5. Start the server, open the URL the panel gives you, and pair your number from the dashboard (steps below).
 6. After the first start, run the word game dictionary download in the panel console, or the word game will not work (same command as Quick Start step 3):
    ```
    curl -sL https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt | tr -d '\r' | awk 'length($0) >= 3 && length($0) <= 15 && $0 ~ /^[a-z]+$/' > features/wordlist.txt
    ```
 
-Notes: the Bot Hosting free plan gives 256 MB of memory and needs a renewal click every 4 days, or the server stops. On Katabump the bot runs under plain Node.js, which works, but Bun is preferred where the panel offers it (the football news link shortener needs Bun, so news links stay long under Node.js).
+Notes: the Bot Hosting free plan gives 256 MB of memory and needs a renewal click every 4 days, or the server stops. On Katabump the bot runs under plain Node.js, which works, but Bun is preferred where the panel offers it (the football news link shortener and image download need Bun, so news links stay long and news images are skipped under Node.js).
 
 ### VPS with Docker (recommended for full control)
 
@@ -207,7 +210,7 @@ reply `yes`, then pair again.
 | `PREFIX` | ✅ | Command prefix (default `-`) |
 | `SESSION_SECRET` | Auto-generated if blank | Signs dashboard logins (any long random string). The bot generates and saves one itself if you leave it blank. |
 | `ADMIN_PASSWORD` | ✅ | Dashboard password (used for pairing) |
-| `SESSION_ID` | Optional | A session ID from the pair page (`ALPHABOLT~...`). Read on startup, validated before anything is written, and saved to MongoDB. Remove it from your settings after the first successful start. See [SESSION-GUIDE.md](SESSION-GUIDE.md). |
+| `SESSION_ID` | Optional | A session ID from the pair page (`ALPHABOLT~...`). Read on startup, validated before anything is written, and saved to your session store (MongoDB by default). Remove it from your settings after the first successful start. See [SESSION-GUIDE.md](SESSION-GUIDE.md). |
 | `GROQ_API_KEY` | Recommended | Free key from [console.groq.com](https://console.groq.com) for the AI chatbot |
 | `MODERATORS` | Optional | Extra moderator numbers |
 | `GOOGLE_REFRESH_TOKEN` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` | Optional | Auto contact saving to Google Contacts |

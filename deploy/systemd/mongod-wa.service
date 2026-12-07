@@ -1,0 +1,29 @@
+# deploy/systemd/mongod-wa.service
+#
+# Systemd unit for the bot's local MongoDB. This file is the reinstall
+# source of truth: on Alphabolt's live machine the units live in
+# /etc/systemd/system and do NOT survive a machine replacement, so a
+# replacement reinstalls from this folder (see install.sh in this folder
+# and DEPLOYMENT.md).
+#
+# This copy is Alphabolt's live setup. On another machine, change:
+#   ExecStart -> the path to your mongod binary and your data directory.
+#     The data directory MUST live somewhere that survives a machine
+#     replacement (on Alphabolt's host that is the home directory).
+#     --bind_ip 127.0.0.1 keeps MongoDB off the network: only the bot
+#     on the same machine can reach it. Do not open it up.
+# Skip this unit entirely if you use MongoDB Atlas instead of a local
+# database (set MONGODB_KEY to your Atlas connection string and remove
+# the Requires=mongod-wa.service line from whatsapp-bot.service).
+[Unit]
+Description=MongoDB for WhatsApp bot
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/home/hatch/workspace/bin/mongod --dbpath /home/hatch/workspace/mongo-data --bind_ip 127.0.0.1 --port 27017
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

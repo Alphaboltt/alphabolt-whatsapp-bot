@@ -1,0 +1,27 @@
+# deploy/systemd/redis-wa.service
+#
+# Systemd unit for the bot's Redis cache (optional: the bot runs fine
+# without Redis and falls back to in-memory caches). This file is the
+# reinstall source of truth: on Alphabolt's live machine the units live
+# in /etc/systemd/system and do NOT survive a machine replacement, so a
+# replacement reinstalls from this folder (see install.sh in this folder
+# and DEPLOYMENT.md).
+#
+# This copy is Alphabolt's live setup. On another machine, change:
+#   ExecStart -> the path to your redis-server binary and redis.conf.
+#   LD_LIBRARY_PATH -> delete unless your redis build needs it.
+# If you do not want Redis, delete this unit and leave USE_REDIS unset
+# (or set USE_REDIS=false) in the bot's .env.
+[Unit]
+Description=Redis cache for WhatsApp bot
+After=network.target
+
+[Service]
+Type=simple
+Environment=LD_LIBRARY_PATH=/home/hatch/workspace/redis-pkg/usr/lib/x86_64-linux-gnu
+ExecStart=/home/hatch/workspace/redis-pkg/usr/bin/redis-server /home/hatch/workspace/redis-data/redis.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

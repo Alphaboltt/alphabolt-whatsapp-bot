@@ -4,6 +4,13 @@ module.exports = {
     {
       name: "alphabolt-bot",
       script: "index.js",
+      // pm2 runs scripts with Node by default. This bot runs on Bun
+      // everywhere else (package.json start, Dockerfile, Render,
+      // Railway, Heroku), and features/footballNews.js uses Bun.spawn,
+      // so tell pm2 to use Bun too. Without this, pm2 would silently
+      // run the bot under Node and the news link shortener would stop
+      // working (it needs Bun).
+      interpreter: "bun",
       // Same runtime the bot is run with by hand; .env is loaded from this directory.
       cwd: __dirname,
       autorestart: true,
