@@ -1,8 +1,12 @@
 import { Router } from "express";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { group } from "../db/groupData.js";
 import { member } from "../db/members.js";
 import { bot, getBotData } from "../db/botData.js";
 import { cmdToText } from "../utils/commandLoader.js";
+import { commandRegistry } from "../utils/commandRegistry.js";
 import mdClient from "../db/client.js";
 import passport from "passport";
 import { normalizeJID } from "../utils/lid.js";
@@ -11,8 +15,39 @@ import { pushActivity, getLogs, getActivity } from "../notify/adminEvents.js";
 import { getCommandStats } from "../db/cmdStats.js";
 import { getCookiesContent, saveCookies } from "../functions/cookieManager.js";
 import { buildSessionIdFromDocs } from "../utils/sessionBundle.js";
-import { clearMongoDBAuthState, getAuthStateStats } from "../core/auth.js";
 import { setSock } from "../core/socketRef.js";
+import {
+  createSessionStore,
+  resolveSessionStoreName,
+  resolveSessionStorePath,
+} from "../utils/sessionStore.js";
+import {
+  createSessionBackup,
+  getAuthStateCollection,
+} from "../utils/sessionBackup.js";
+import {
+  createFileSessionBackup,
+  listSessionBackups,
+  readLiveFileIdentity,
+  restoreFileSessionBackup,
+} from "../utils/sessionFileBackup.js";
+import {
+  getLiveIdentity,
+  readBackupFile,
+  restoreSessionBackup,
+} from "../utils/sessionRestore.js";
+import {
+  installPluginFromSource,
+  isSourceAllowed,
+  listPlugins,
+  listSources,
+  mongoStores,
+  normalizeSourceUrl,
+  reloadPlugin,
+  removePlugin,
+  setEnabled,
+} from "../utils/pluginManager.js";
+import { SUPPORTED_LANGS, clearLangCache } from "../utils/i18n.js";
 import {
   checkAdminPassword,
   loginBlocked,
@@ -23,6 +58,21 @@ import {
 import { escapeHtml } from "../notify/telegram.js";
 
 const router = Router();
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+
+// The configured session store (utils/sessionStore.js): "mongodb" by
+// default, "file" when SESSION_STORE=file. Session routes go through
+// this factory so they work (or fail plainly) whatever store is set.
+const sessionStoreName = () => {
+  try {
+    return resolveSessionStoreName();
+  } catch {
+    return "mongodb";
+  }
+};
+const sessionStoreDir = () => resolveSessionStorePath();
 
 // Tiny in-memory rate limit for the public pairing endpoint (5/hour/IP).
 // The dashboard is localhost-only, so req.ip here is the real client.
@@ -56,9 +106,11 @@ function requireAdmin(req, res, next) {
 
 // AuthState stats are cached briefly: the QR page and the dashboard poll
 // this endpoint every few seconds, and the count + by-type aggregation
-// scans the AuthState collection. The ping below still runs on every poll
+// scans the AuthState store. The ping below still runs on every poll
 // (it is cheap), so a dead database is reported at once even while the
-// stats are served from cache.
+// stats are served from cache. Stats come from the configured session
+// store, so a file-store bot reports its session files, not an empty
+// MongoDB collection.
 const AUTH_STATS_TTL_MS = 30_000;
 let authStatsCache = null;
 
@@ -66,7 +118,7 @@ const getCachedAuthStateStats = async () => {
   const now = Date.now();
   if (authStatsCache && now - authStatsCache.at < AUTH_STATS_TTL_MS)
     return authStatsCache.data;
-  const data = await getAuthStateStats();
+  const data = await createSessionStore().getStats();
   authStatsCache = { at: now, data };
   return data;
 };
@@ -79,7 +131,7 @@ router.get("/api/status", async (req, res) => {
     // Cheap liveness check: a ping, never a scan.
     await mdClient.db("MyBotDataDB").command({ ping: 1 });
     const authState = await getCachedAuthStateStats();
-    db = { ok: true, authState };
+    db = { ok: true, store: sessionStoreName(), authState };
   } catch (err) {
     // A dead database must never crash this endpoint: report it and keep
     // serving the connection state.
@@ -310,6 +362,12 @@ router.get("/api/admin/analytics", requireAdmin, async (req, res) => {
 router.get("/api/admin/bot/health", requireAdmin, (req, res) => {
   try {
     const mem = process.memoryUsage();
+    // Command counts are computed live from the registry, never hardcoded:
+    // files is one entry per registered command file (plugins included),
+    // keys is the total number of registered command names.
+    const details = commandRegistry.listDetails();
+    const commandFiles =
+      details.public.length + details.members.length + details.admins.length + details.owner.length;
     res.json({
       uptime: Math.floor(process.uptime()),
       memory: {
@@ -326,6 +384,19 @@ router.get("/api/admin/bot/health", requireAdmin, (req, res) => {
       nodeVersion: process.version,
       pid: process.pid,
       platform: process.platform,
+      commandCounts: {
+        files: commandFiles,
+        keys: commandRegistry.count(),
+        byBucket: {
+          public: commandRegistry.count("public"),
+          members: commandRegistry.count("members"),
+          admins: commandRegistry.count("admins"),
+          owner: commandRegistry.count("owner"),
+        },
+      },
+      // Recent errors, newest last, from the same console-interceptor ring
+      // buffer that feeds the Logs page. No new log store was invented.
+      recentErrors: getLogs(20, "error").map((e) => ({ ts: e.ts, message: e.msg })),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -428,15 +499,15 @@ router.post("/api/admin/restart", requireAdmin, (req, res) => {
 // tells WhatsApp to drop this device; it does not delete the creds from
 // the database, so the wipe below is what makes the logout stick.
 // Recovery path after this: click Reconnect (fresh socket, new QR on the
-// bot page), then pair with a code or scan the QR. Only the AuthState
-// collection is wiped: groups, scores, settings, logs and every other
-// collection are untouched. The -logout owner command runs the same steps.
+// bot page), then pair with a code or scan the QR. Only the live session is
+// wiped: groups, scores, settings, logs and every other collection are
+// untouched. The -logout owner command runs the same steps.
 router.post("/api/admin/logout-bot", requireAdmin, async (req, res) => {
   const sock = req.app.locals.sock;
   if (!sock) return res.status(503).json({ error: "Bot is not connected." });
   try {
     await sock.logout("Admin logout via dashboard");
-    const deleted = await clearMongoDBAuthState();
+    const deleted = await createSessionStore().clear();
     setSock(null);
     req.app.locals.sock = null;
     res.json({
@@ -483,7 +554,18 @@ router.post("/api/admin/request-pair", requireAdmin, async (req, res) => {
 // the owner can paste it into another deploy as SESSION_ID. Read-only: it
 // never modifies, clears or re-pairs the session, and the string is never
 // logged. The response is not cached.
+//
+// Store note: this export only works when the session is stored in
+// MongoDB. A file-store bot (SESSION_STORE=file) gets a plain-English
+// error instead of an export built from the wrong place. The MongoDB
+// flow below is unchanged from Stage 3.
 router.get("/api/admin/session-id", requireAdmin, async (req, res) => {
+  if (sessionStoreName() === "file") {
+    return res.status(501).json({
+      error:
+        "Session export is only available when the session is stored in MongoDB. This bot stores its session in files, so export is not supported here. Use the session backup instead.",
+    });
+  }
   try {
     const authCollection = mdClient.db("MyBotDataDB").collection("AuthState");
     const docs = await authCollection.find({}).toArray();
@@ -503,15 +585,15 @@ router.get("/api/admin/session-id", requireAdmin, async (req, res) => {
 // ── API: Clear auth database (new) ────────────────────────────────────────────
 // THE single wipe path for a dead session: use this (dashboard Clear Auth
 // button) when the bot is stuck, expired or revoked and will not reconnect.
-// It deletes only AuthState docs via the shared clearMongoDBAuthState()
-// helper, the same wipe logout-bot and the -logout command run. Do not add
-// a second wipe path: every flow that clears the session goes through here.
-// After clearing, click Reconnect for a fresh socket, then pair with a
-// code or scan the new QR. Groups, scores, settings, logs and every other
-// collection are untouched.
+// It deletes only the live session through the configured session store
+// (utils/sessionStore.js), the same wipe logout-bot and the -logout command
+// run. Do not add a second wipe path: every flow that clears the session
+// goes through here. After clearing, click Reconnect for a fresh socket,
+// then pair with a code or scan the new QR. Groups, scores, settings, logs
+// and every other collection are untouched.
 router.post("/api/admin/clear-auth", requireAdmin, async (req, res) => {
   try {
-    const deleted = await clearMongoDBAuthState();
+    const deleted = await createSessionStore().clear();
     // End the live socket too. Wiping the database alone is not enough:
     // the still-running socket keeps its creds in memory and the next
     // creds.update writes them straight back into the emptied collection.
@@ -534,6 +616,326 @@ router.post("/api/admin/clear-auth", requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// ── API: Session backups (Stage 8) ──────────────────────────────────────────
+// The Session panel lists the backup files on disk, makes a new backup,
+// and restores one with a confirm step. Backups live in the repo root as
+// authstate-backup*.json (gitignored, never committed). A backup file is
+// only ever addressed by its bare file name: any path in the name is
+// refused, so a request can never reach outside the backup directory.
+// Nothing here returns session material, only file names, identities,
+// counts and dates.
+//
+// Restore works exactly like the -restore owner command: the backup is
+// read and its identity checked against the live session BEFORE anything
+// is written, then only documents missing from the live session are
+// added, the live creds are never touched, and the creds hash is
+// verified afterwards. The confirm step is a one-use token from the
+// preview call, good for 60 seconds; a restart cancels any pending
+// restore, which is the safe default.
+const RESTORE_CONFIRM_WINDOW_MS = 60_000;
+const restorePending = new Map();
+
+const getPendingRestore = (token) => {
+  const entry = restorePending.get(token);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    restorePending.delete(token);
+    return null;
+  }
+  return entry;
+};
+
+// A bare backup file name only: no slashes, no "..", must look like a
+// session backup file. Anything else is refused.
+const resolveBackupFile = (fileName) => {
+  if (typeof fileName !== "string" || !fileName) return null;
+  if (fileName !== path.basename(fileName)) return null;
+  if (!/^authstate-backup.*\.json$/.test(fileName)) return null;
+  return path.join(repoRoot, fileName);
+};
+
+const readLiveSessionIdentity = async () => {
+  if (sessionStoreName() === "file") return readLiveFileIdentity(sessionStoreDir());
+  return getLiveIdentity(getAuthStateCollection());
+};
+
+router.get("/api/admin/session/backups", requireAdmin, async (req, res) => {
+  try {
+    const backups = await listSessionBackups(repoRoot);
+    res.json({ store: sessionStoreName(), backups });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/session/backups", requireAdmin, async (req, res) => {
+  try {
+    const result =
+      sessionStoreName() === "file"
+        ? await createFileSessionBackup({ sessionDir: sessionStoreDir(), backupDir: repoRoot })
+        : await createSessionBackup({});
+    res.json({
+      ok: true,
+      store: sessionStoreName(),
+      fileName: result.fileName,
+      identity: result.identity,
+      documentCount: result.documentCount,
+      createdAt: result.createdAt,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/session/restore/preview", requireAdmin, async (req, res) => {
+  const filePath = resolveBackupFile(req.body?.fileName);
+  if (!filePath) {
+    return res.status(400).json({ error: "Give a backup file name, for example authstate-backup-device3-1796671057107.json." });
+  }
+  try {
+    const backup = await readBackupFile(filePath);
+    const live = await readLiveSessionIdentity();
+    if (backup.identity !== live.identity) {
+      return res.json({
+        ok: false,
+        fileName: req.body.fileName,
+        backupIdentity: backup.identity,
+        documentCount: backup.documentCount,
+        createdAt: backup.createdAt,
+        liveIdentity: live.identity,
+        matches: false,
+        message: `Restore refused: the backup belongs to ${backup.identity} but the live session is ${live.identity}. Identities must match exactly. Nothing was written.`,
+      });
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    restorePending.set(token, {
+      filePath,
+      fileName: req.body.fileName,
+      backupIdentity: backup.identity,
+      expiresAt: Date.now() + RESTORE_CONFIRM_WINDOW_MS,
+    });
+    res.json({
+      ok: true,
+      token,
+      fileName: req.body.fileName,
+      backupIdentity: backup.identity,
+      documentCount: backup.documentCount,
+      createdAt: backup.createdAt,
+      liveIdentity: live.identity,
+      matches: true,
+      message: `Restore this backup into the live session? Only documents missing from the live session will be added. Nothing already saved will be overwritten, and the live creds will never be touched. Confirm within 60 seconds.`,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/session/restore/confirm", requireAdmin, async (req, res) => {
+  const entry = getPendingRestore(req.body?.token);
+  if (!entry) {
+    return res.status(400).json({
+      error: "No restore is waiting for confirmation. Preview a backup first, then confirm within 60 seconds.",
+    });
+  }
+  restorePending.delete(req.body.token);
+  try {
+    const result =
+      sessionStoreName() === "file"
+        ? await restoreFileSessionBackup({ sessionDir: sessionStoreDir(), backupPath: entry.filePath })
+        : await restoreSessionBackup({
+            collection: getAuthStateCollection(),
+            backupPath: entry.filePath,
+          });
+    res.json({
+      ok: result.ok,
+      identity: result.identity,
+      insertedCount: result.insertedCount,
+      skippedCount: result.skippedCount,
+      totalInBackup: result.totalInBackup,
+      liveTotalAfter: result.liveTotalAfter,
+      credsUnchanged: result.credsUnchanged,
+      message: result.message,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── API: Plugins (Stage 8) ────────────────────────────────────────────────────
+// The Plugins panel lists installed plugins, installs one from a trusted
+// source, removes one, reloads one, and turns one on or off. Install
+// follows the same rules as the -install owner command: the source must
+// be on the allowlist, the file is scanned for banned patterns, missing
+// dependencies refuse the install, and the checksum is recorded and
+// checked on every load. Nothing is downloaded until the owner confirms:
+// the preview call only normalises the URL, checks the allowlist and
+// works out the plugin name, and returns a one-use token good for 60
+// seconds. A restart cancels any pending install, which is the safe
+// default. The warning text the panel shows before confirming is in the
+// preview response.
+const INSTALL_CONFIRM_WINDOW_MS = 60_000;
+const installPending = new Map();
+
+const getPendingInstall = (token) => {
+  const entry = installPending.get(token);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    installPending.delete(token);
+    return null;
+  }
+  return entry;
+};
+
+const VALID_PLUGIN_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
+
+// A name for the plugin file, from the explicit name or from the URL.
+// Only lower-case letters, digits, dashes and underscores are kept.
+// Same rules as the -install command.
+const derivePluginName = (url, explicitName) => {
+  if (explicitName) return explicitName.toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  try {
+    const base = new URL(url).pathname.split("/").pop() || "";
+    return base.replace(/\.js$/i, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  } catch {
+    return "";
+  }
+};
+
+const isValidPluginName = (name) =>
+  typeof name === "string" && name.length <= 64 && VALID_PLUGIN_NAME.test(name);
+
+// Only the safe manifest fields leave the server. No file paths, no
+// internals, and nothing a plugin could have stored that is sensitive.
+const mapPlugin = (p) => ({
+  name: p?._id || p?.name || "unknown",
+  version: p?.version || "0.0.0",
+  description: p?.description || "",
+  category: p?.category || "misc",
+  author: p?.author || "",
+  commands: p?.commands || p?.aliases || [],
+  status: p?.status || (p?.enabled === false ? "disabled" : "loaded"),
+  enabled: p?.enabled !== false,
+  sourceUrl: p?.sourceUrl || "",
+  installedAt: p?.installedAt || null,
+  failureReason: p?.failureReason || p?.reason || "",
+});
+
+router.get("/api/admin/plugins", requireAdmin, async (req, res) => {
+  try {
+    const stores = mongoStores();
+    const [plugins, sources] = await Promise.all([listPlugins(stores), listSources(stores)]);
+    res.json({ plugins: plugins.map(mapPlugin), sources });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/plugins/install/preview", requireAdmin, async (req, res) => {
+  const { url, name } = req.body || {};
+  if (typeof url !== "string" || !url.trim()) {
+    return res.status(400).json({ error: "Give a plugin source URL." });
+  }
+  try {
+    const normalized = normalizeSourceUrl(url);
+    const sources = await listSources(mongoStores());
+    if (!isSourceAllowed(normalized, sources)) {
+      return res.status(400).json({
+        error: `That source is not on the allowlist. Add it first with -plugins allow add ${new URL(normalized).origin}/`,
+      });
+    }
+    const pluginName = derivePluginName(normalized, name);
+    if (!pluginName || !VALID_PLUGIN_NAME.test(pluginName)) {
+      return res.status(400).json({
+        error:
+          "Could not work out a plugin name from that URL. Give one: letters, numbers, - and _ only.",
+      });
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    installPending.set(token, {
+      url: normalized,
+      name: pluginName,
+      expiresAt: Date.now() + INSTALL_CONFIRM_WINDOW_MS,
+    });
+    res.json({
+      ok: true,
+      token,
+      url: normalized,
+      name: pluginName,
+      file: `plugins/${pluginName}.js`,
+      warning:
+        "Only install code you trust. The plugin will be able to add new commands to the bot, reply to messages, and read its own saved settings. It will NOT be able to read the bot session, environment variables, or the database, or touch files outside plugins/. The file is checked for banned patterns and its checksum is recorded, but that is a tripwire, not a sandbox.",
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/plugins/install/confirm", requireAdmin, async (req, res) => {
+  const entry = getPendingInstall(req.body?.token);
+  if (!entry) {
+    return res.status(400).json({
+      error: "No install is waiting for confirmation. Preview a plugin first, then confirm within 60 seconds.",
+    });
+  }
+  installPending.delete(req.body.token);
+  try {
+    const result = await installPluginFromSource({
+      url: entry.url,
+      name: entry.name,
+      fetchImpl: fetch,
+      stores: mongoStores(),
+    });
+    res.json({ ok: true, plugin: mapPlugin(result) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/plugins/:name/remove", requireAdmin, async (req, res) => {
+  const name = decodeURIComponent(req.params.name);
+  if (!isValidPluginName(name)) return res.status(400).json({ error: "Unknown plugin name." });
+  try {
+    const result = await removePlugin(name, mongoStores());
+    if (!result.ok) return res.status(404).json({ error: result.error });
+    res.json({ ok: true, name });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/plugins/:name/reload", requireAdmin, async (req, res) => {
+  const name = decodeURIComponent(req.params.name);
+  if (!isValidPluginName(name)) return res.status(400).json({ error: "Unknown plugin name." });
+  try {
+    const result = await reloadPlugin(name, mongoStores());
+    if (!result.ok) return res.status(500).json({ error: result.error });
+    res.json({ ok: true, name, commands: result.commands || [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/admin/plugins/:name/enabled", requireAdmin, async (req, res) => {
+  const name = decodeURIComponent(req.params.name);
+  if (!isValidPluginName(name)) return res.status(400).json({ error: "Unknown plugin name." });
+  if (typeof req.body?.enabled !== "boolean") {
+    return res.status(400).json({ error: "enabled must be true or false." });
+  }
+  try {
+    const result = await setEnabled(name, req.body.enabled, mongoStores());
+    res.json({ ok: true, plugin: mapPlugin(result) });
+  } catch (err) {
+    res.status(404).json({ error: err.message });
+  }
+});
+
+// ── API: Languages (Stage 8) ──────────────────────────────────────────────────
+// The six languages the bot can reply in (Stage 5). The Groups page sets
+// a group's language with PATCH /api/admin/groups/:jid { lang }.
+router.get("/api/admin/languages", requireAdmin, (req, res) => {
+  res.json({ languages: SUPPORTED_LANGS, default: "en" });
 });
 
 // ── API: Commands ──────────────────────────────────────────────────────────────
@@ -603,6 +1005,9 @@ router.patch("/api/admin/groups/:jid", requireAdmin, async (req, res) => {
     "is91Only",
     "isAutoStickerOn",
     "isRankNotifOn",
+    "isNewsOn",
+    "isLiveScoreOn",
+    "lang",
     "cmdBlocked",
     "rules",
     "welcome",
@@ -611,6 +1016,8 @@ router.patch("/api/admin/groups/:jid", requireAdmin, async (req, res) => {
   for (const key of allowed) {
     if (!(key in req.body)) continue;
     const v = req.body[key];
+    if (key === "lang" && !SUPPORTED_LANGS[v])
+      return res.status(400).json({ error: "Unknown language code." });
     if ((key === "rules" || key === "welcome") && !isStr(v, 2000))
       return res.status(400).json({ error: `${key} must be text up to 2000 characters` });
     if (
@@ -625,6 +1032,9 @@ router.patch("/api/admin/groups/:jid", requireAdmin, async (req, res) => {
   if (!Object.keys(update).length) return res.status(400).json({ error: "No valid fields" });
   try {
     await group.updateOne({ _id: jid }, { $set: update });
+    // A language change must show up at once, not after the 5-minute
+    // language cache expires.
+    if ("lang" in update) clearLangCache();
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

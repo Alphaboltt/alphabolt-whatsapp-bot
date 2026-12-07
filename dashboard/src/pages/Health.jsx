@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import {
   getHealth,
+  getStatus,
   fmtUptime,
   fmtBytes,
   requestPair,
@@ -169,6 +170,10 @@ export default function Health() {
   const [sessionErr, setSessionErr] = useState('');
   const [sessionKeyCount, setSessionKeyCount] = useState(0);
 
+  // Session store from /api/status: 'mongodb' or 'file'. Export needs
+  // MongoDB, so on a file store bot the Get Session ID button is disabled.
+  const [store, setStore] = useState(null);
+
   // Reconnect state — show a live "waiting for QR" hint while reconnecting
   const [reconnecting, setReconnecting] = useState(false);
 
@@ -180,6 +185,10 @@ export default function Health() {
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
+    // The store is extra info only: a failure here never breaks the page.
+    getStatus()
+      .then((s) => setStore(s?.db?.store || null))
+      .catch(() => {});
   }
 
   useEffect(() => {
@@ -386,6 +395,67 @@ export default function Health() {
         <HealthCard label='Platform' value={platform} />
       </HealthGrid>
 
+      {/* ── Commands ──────────────────────────────────────────────────────── */}
+      {data.commandCounts && (
+        <>
+          <SectionLabel>Commands</SectionLabel>
+          <HealthGrid className='mb-1'>
+            <HealthCard
+              label='Command files'
+              value={data.commandCounts.files ?? 'Unknown'}
+              sub='Registered command files, plugins included'
+            />
+            <HealthCard
+              label='Command names'
+              value={data.commandCounts.keys ?? 'Unknown'}
+              sub='Total registered command names'
+            />
+            {data.commandCounts.byBucket &&
+              Object.entries(data.commandCounts.byBucket).map(([bucket, count]) => (
+                <HealthCard
+                  key={bucket}
+                  label={bucket.charAt(0).toUpperCase() + bucket.slice(1)}
+                  value={count ?? 'Unknown'}
+                  sub='Commands in this group'
+                />
+              ))}
+          </HealthGrid>
+        </>
+      )}
+
+      {/* ── Recent errors ─────────────────────────────────────────────────── */}
+      {Array.isArray(data.recentErrors) && (
+        <>
+          <SectionLabel>Recent Errors</SectionLabel>
+          <Card className='mb-1'>
+            {data.recentErrors.length === 0 ? (
+              <p className='text-[0.82rem] text-muted'>No recent errors.</p>
+            ) : (
+              <ul className='flex flex-col gap-2'>
+                {data.recentErrors.map((e, i) => (
+                  <li
+                    key={`${e.ts || ''}-${i}`}
+                    className='text-[0.78rem] leading-relaxed break-words'
+                  >
+                    {e.ts && (
+                      <span className='text-muted font-mono text-[0.7rem] mr-2'>
+                        {new Date(e.ts).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                    {e.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      )}
+
       {/* ── Connection Management ───────────────────────────────────────────── */}
       <SectionLabel>Connection Management</SectionLabel>
       <Card className='flex flex-col gap-5'>
@@ -500,13 +570,22 @@ export default function Health() {
             it into another deploy as SESSION_ID. Read-only: it does not change, clear or re-pair
             this bot.
           </Hint>
+          {store === 'file' && (
+            <p className='text-[0.8rem] text-warning leading-relaxed mt-1.5'>
+              Session export needs MongoDB. This bot stores its session in files, so use a
+              session backup on the Session page instead.
+            </p>
+          )}
           {!registered && (
             <p className='text-[0.8rem] text-warning leading-relaxed mt-1.5'>
               No session to export yet. Pair the bot first, then this button works.
             </p>
           )}
           <div className='flex flex-wrap gap-2 mt-2.5'>
-            <Btn onClick={handleGetSessionId} disabled={sessionLoading || !registered}>
+            <Btn
+              onClick={handleGetSessionId}
+              disabled={sessionLoading || !registered || store === 'file'}
+            >
               {sessionLoading ? (
                 <>
                   <Spinner size='size-3.5' />

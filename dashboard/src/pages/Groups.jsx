@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
-import { getGroups, updateGroup, getGroupChatHistory } from '../lib/api.js';
+import { getGroups, updateGroup, getGroupChatHistory, getLanguages } from '../lib/api.js';
 import { useToast } from '../App.jsx';
 import {
   Badge,
@@ -39,6 +39,8 @@ const FILTERS = [
 const TOGGLES = [
   { field: 'isBotOn', label: 'Bot Active' },
   { field: 'isChatBotOn', label: 'Chatbot' },
+  { field: 'isNewsOn', label: 'Football News' },
+  { field: 'isLiveScoreOn', label: 'Live Scores' },
   { field: 'isImgOn', label: 'Image Search' },
   { field: 'isAutoStickerOn', label: 'Auto-Sticker' },
   { field: 'is91Only', label: 'India-Only (+91)' },
@@ -198,7 +200,7 @@ function MiniStat({ value, label }) {
 }
 
 /* ── One group ──────────────────────────────────────────────────────────────── */
-function GroupRow({ grp, onUpdate, onAddBlock, onRemoveBlock }) {
+function GroupRow({ grp, onUpdate, onAddBlock, onRemoveBlock, languages }) {
   const addRef = useRef();
   const [open, setOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -293,6 +295,25 @@ function GroupRow({ grp, onUpdate, onAddBlock, onRemoveBlock }) {
             </div>
           </Section>
 
+          {languages && languages.length > 0 && (
+            <Section label='Language'>
+              <select
+                value={grp.lang || 'en'}
+                onChange={(e) => onUpdate(grp._id, 'lang', e.target.value)}
+                className='w-full px-3 py-2 bg-s2 border border-line rounded-md text-ink text-[0.8rem] outline-none focus:border-accent/50'
+              >
+                {languages.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <p className='text-[0.72rem] text-muted leading-relaxed'>
+                The language the bot replies in for this group.
+              </p>
+            </Section>
+          )}
+
           <Section label={`Blocked Commands (${blocked.length})`}>
             <div className='flex flex-wrap items-center gap-[5px]'>
               {blocked.map((cmd) => (
@@ -368,12 +389,36 @@ export default function Groups() {
   const [sort, setSort] = useState('active');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  // Languages the bot can reply in. Null when the list could not be loaded,
+  // and then the language picker stays hidden while the switches keep working.
+  const [languages, setLanguages] = useState(null);
 
   useEffect(() => {
     getGroups()
       .then(setGroups)
       .catch(() => toast('Failed to load groups', false))
       .finally(() => setLoading(false));
+    getLanguages()
+      .then((d) => {
+        const raw = d?.languages;
+        if (Array.isArray(raw)) {
+          setLanguages(
+            raw
+              .map((l) => ({ code: l.code, name: l.name || l.label || l.code }))
+              .filter((l) => l.code),
+          );
+        } else if (raw && typeof raw === 'object') {
+          setLanguages(
+            Object.entries(raw).map(([code, name]) => ({
+              code,
+              name: typeof name === 'string' ? name : code,
+            })),
+          );
+        } else {
+          setLanguages(null);
+        }
+      })
+      .catch(() => setLanguages(null));
   }, []);
 
   const rows = useMemo(() => {
@@ -401,7 +446,13 @@ export default function Groups() {
     patch(jid, { [field]: val });
     try {
       await updateGroup(jid, { [field]: val });
-      toast(typeof val === 'boolean' ? `${field} → ${val}` : `${field} saved`);
+      toast(
+        field === 'lang'
+          ? 'Language saved'
+          : typeof val === 'boolean'
+            ? `${field} → ${val}`
+            : `${field} saved`,
+      );
     } catch (err) {
       patch(jid, { [field]: old });
       toast(err.message, false);
@@ -487,6 +538,7 @@ export default function Groups() {
               onUpdate={handleUpdate}
               onAddBlock={handleAddBlock}
               onRemoveBlock={handleRemoveBlock}
+              languages={languages}
             />
           ))}
         </div>

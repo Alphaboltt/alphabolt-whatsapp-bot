@@ -76,13 +76,45 @@ mock.module("../db/client.js", () => {
         docs.set(doc._id, { ...doc });
         return { insertedId: doc._id };
       },
-      updateOne: async () => {
+      updateOne: async (filter, update, options = {}) => {
         writeCalls.push({ collection: name, op: "updateOne" });
-        return { matchedCount: 0, modifiedCount: 0 };
+        // Real write semantics (same shape as the fakes in
+        // tests/sessionRestore.test.js): $set/$inc/$addToSet/$pullAll, and
+        // upsert creates the document. Other test files import the admin
+        // router, whose collection handles stay bound to the fake that was
+        // active when the router was first imported; a no-op updateOne
+        // here would make their PATCH/update tests unable to observe a
+        // write. Call recording is kept: tests that count writes still
+        // see every call.
+        let doc = docs.get(filter?._id);
+        if (!doc) {
+          if (!options?.upsert) return { matchedCount: 0, modifiedCount: 0 };
+          doc = { _id: filter._id };
+          docs.set(filter._id, doc);
+        }
+        if (update?.$set) Object.assign(doc, update.$set);
+        if (update?.$inc) {
+          for (const [k, v] of Object.entries(update.$inc)) {
+            doc[k] = (typeof doc[k] === "number" ? doc[k] : 0) + v;
+          }
+        }
+        if (update?.$addToSet) {
+          for (const [k, v] of Object.entries(update.$addToSet)) {
+            if (!Array.isArray(doc[k])) doc[k] = [];
+            const values = v && typeof v === "object" && Array.isArray(v.$each) ? v.$each : [v];
+            for (const item of values) if (!doc[k].includes(item)) doc[k].push(item);
+          }
+        }
+        if (update?.$pullAll) {
+          for (const [k, values] of Object.entries(update.$pullAll)) {
+            if (Array.isArray(doc[k])) doc[k] = doc[k].filter((x) => !values.includes(x));
+          }
+        }
+        return { matchedCount: 1, modifiedCount: 1 };
       },
-      deleteOne: async () => {
+      deleteOne: async (filter) => {
         writeCalls.push({ collection: name, op: "deleteOne" });
-        return { deletedCount: 0 };
+        return { deletedCount: docs.delete(filter?._id) ? 1 : 0 };
       },
       deleteMany: async () => {
         writeCalls.push({ collection: name, op: "deleteMany" });

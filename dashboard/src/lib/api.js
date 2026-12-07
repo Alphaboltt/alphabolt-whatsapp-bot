@@ -7,7 +7,10 @@ const call = async (method, path, body) => {
   });
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
-    throw new Error(e.error || r.statusText);
+    // Keep the HTTP status on the error so pages can send a 401 to login.
+    const err = new Error(e.error || r.statusText);
+    err.status = r.status;
+    throw err;
   }
   return r.json();
 };
@@ -49,6 +52,9 @@ export const getAnalytics = () => api.get('/api/admin/analytics');
 // Health
 export const getHealth = () => api.get('/api/admin/bot/health');
 
+// Public bot status (no admin login needed): connection, db store, session counts
+export const getStatus = () => api.get('/api/status');
+
 // Broadcast
 export const broadcast = (message, targetJids) =>
   api.post('/api/admin/broadcast', { message, targetJids });
@@ -82,6 +88,30 @@ export const getCommandStats = () => api.get('/api/admin/command-stats');
 
 // Direct message
 export const sendDirect = (jid, message) => api.post('/api/admin/dm', { jid, message });
+
+// Session backups: list, make a new one, restore with a confirm step
+export const getSessionBackups = () => api.get('/api/admin/session/backups');
+export const createSessionBackup = () => api.post('/api/admin/session/backups');
+export const previewSessionRestore = (fileName) =>
+  api.post('/api/admin/session/restore/preview', { fileName });
+export const confirmSessionRestore = (token) =>
+  api.post('/api/admin/session/restore/confirm', { token });
+
+// Plugins: list, install with a confirm step, remove, reload, enable/disable
+export const getPlugins = () => api.get('/api/admin/plugins');
+export const previewPluginInstall = (url, name) =>
+  api.post('/api/admin/plugins/install/preview', { url, name });
+export const confirmPluginInstall = (token) =>
+  api.post('/api/admin/plugins/install/confirm', { token });
+export const removePlugin = (name) =>
+  api.post(`/api/admin/plugins/${encodeURIComponent(name)}/remove`);
+export const reloadPlugin = (name) =>
+  api.post(`/api/admin/plugins/${encodeURIComponent(name)}/reload`);
+export const setPluginEnabled = (name, enabled) =>
+  api.post(`/api/admin/plugins/${encodeURIComponent(name)}/enabled`, { enabled });
+
+// Languages the bot can reply in
+export const getLanguages = () => api.get('/api/admin/languages');
 
 // YT Cookies
 export const getYtCookies = () => api.get('/api/admin/yt-cookies');

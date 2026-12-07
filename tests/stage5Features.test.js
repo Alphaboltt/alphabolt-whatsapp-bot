@@ -43,9 +43,16 @@ mock.module("../db/client.js", () => {
           for (const doc of store.values()) if (match(doc, filter)) return doc;
           return null;
         },
-        find: (filter) => ({
-          toArray: async () => [...store.values()].filter((d) => match(d, filter)),
-        }),
+        find: (filter) => {
+          // sort() is a stub (same defensive shape as the fakes in
+          // tests/sessionBackup.test.js and tests/sessionRestore.test.js):
+          // if this mock ever leaks into another test file in the same
+          // bun test run, code that chains .find({}).sort(...).toArray()
+          // (for example the plugin list in routes/admin.js) still runs
+          // instead of throwing on a missing sort method.
+          const run = async () => [...store.values()].filter((d) => match(d, filter));
+          return { toArray: run, sort: () => ({ toArray: run }) };
+        },
         updateOne: async (filter, update, options) => {
           let doc =
             filter?._id !== undefined
