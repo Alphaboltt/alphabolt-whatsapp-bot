@@ -2,7 +2,7 @@
 
 # Alphabolt WhatsApp Bot
 
-![Alphabolt banner](assets/banner.png)
+![Alphabolt banner](assets/banner.svg)
 
 Your WhatsApp, supercharged. One bot for stickers, group games, downloads,
 football news and live scores, auto contact saving, an AI chatbot, and a
