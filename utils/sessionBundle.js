@@ -20,6 +20,12 @@
  *
  * Nothing here logs or keeps the bundle. Callers must delete the folder
  * right after building it.
+ *
+ * Validation (Stage 3): validateSessionBundle / isValidSessionIdString check
+ * a decoded bundle before anything is written anywhere. The pair-backend
+ * keeps a copy of the same two functions with the same names and
+ * signatures (pair-backend/lib/sessionBundle.js); keep the checks simple
+ * and deterministic so the copies can be unified later.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -76,11 +82,88 @@ export function decodeSessionId(sessionId) {
   if (typeof sessionId !== "string" || !sessionId.startsWith("ALPHABOLT~")) {
     throw new Error("not an ALPHABOLT~ session id");
   }
-  const bundle = JSON.parse(
-    Buffer.from(sessionId.slice("ALPHABOLT~".length), "base64url").toString("utf8"),
-  );
-  if (bundle?.v !== 1 || typeof bundle.creds !== "object" || !bundle.creds) {
-    throw new Error("bad session bundle");
+  let bundle;
+  try {
+    bundle = JSON.parse(
+      Buffer.from(sessionId.slice("ALPHABOLT~".length), "base64url").toString("utf8"),
+    );
+  } catch {
+    throw new Error("session id is not valid base64 JSON");
   }
   return bundle;
+}
+
+const isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Validate a decoded session bundle before it is written anywhere.
+ * Never throws. Returns { ok: true } or { ok: false, error } with a
+ * plain-English reason. Checks, in order:
+ *   - bundle is a plain object with no unexpected top-level fields
+ *   - v === 1
+ *   - creds is an object for a registered Baileys session: registered is
+ *     true, an account identity (me.id) is present and not empty, and the
+ *     noise key and signed identity key are present
+ *   - keys is an object (may be empty) with string keys and JSON-safe values
+ * An unregistered bundle is refused: importing it would leave the bot still
+ * needing a pairing, so the owner should pair normally instead.
+ */
+export function validateSessionBundle(bundle) {
+  if (!isPlainObject(bundle)) {
+    return { ok: false, error: "Session bundle is not an object." };
+  }
+  const allowed = new Set(["v", "creds", "keys"]);
+  const unexpected = Object.keys(bundle).filter((k) => !allowed.has(k));
+  if (unexpected.length > 0) {
+    return { ok: false, error: `Session bundle has unexpected fields: ${unexpected.join(", ")}.` };
+  }
+  if (bundle.v !== 1) {
+    return { ok: false, error: "Session bundle version is not 1." };
+  }
+  if (!isPlainObject(bundle.creds)) {
+    return { ok: false, error: "Session bundle has no creds object." };
+  }
+  const creds = bundle.creds;
+  if (creds.registered !== true) {
+    return { ok: false, error: "Session creds are not registered. Pair the bot first." };
+  }
+  if (!isPlainObject(creds.me) || typeof creds.me.id !== "string" || !creds.me.id.trim()) {
+    return { ok: false, error: "Session creds have no account identity." };
+  }
+  if (creds.noiseKey == null) {
+    return { ok: false, error: "Session creds are missing the noise key." };
+  }
+  if (creds.signedIdentityKey == null) {
+    return { ok: false, error: "Session creds are missing the signed identity key." };
+  }
+  if (!isPlainObject(bundle.keys)) {
+    return { ok: false, error: "Session bundle has no keys object." };
+  }
+  for (const [key, value] of Object.entries(bundle.keys)) {
+    if (!key) {
+      return { ok: false, error: "Session bundle has an empty key name." };
+    }
+    if (value === undefined) {
+      return { ok: false, error: `Session key ${key} has no value.` };
+    }
+    try {
+      JSON.stringify(value);
+    } catch {
+      return { ok: false, error: `Session key ${key} cannot be stored.` };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * True only when str is an ALPHABOLT~ string that decodes to a valid
+ * session bundle. Never throws, so it is safe for input checks.
+ */
+export function isValidSessionIdString(str) {
+  if (typeof str !== "string" || !str.startsWith("ALPHABOLT~")) return false;
+  try {
+    return validateSessionBundle(decodeSessionId(str)).ok;
+  } catch {
+    return false;
+  }
 }

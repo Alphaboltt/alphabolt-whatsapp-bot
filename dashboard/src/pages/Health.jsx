@@ -229,8 +229,10 @@ export default function Health() {
 
   async function handleLogout() {
     try {
-      await logoutBot();
-      toast('Bot logged out of WhatsApp.');
+      const r = await logoutBot();
+      toast(
+        `Bot logged out and session cleared (${r.deleted ?? 0} records removed). Click Reconnect, then pair again.`,
+      );
       load();
     } catch (err) {
       toast(err.message, false);
@@ -240,7 +242,8 @@ export default function Health() {
   async function handleClearAuth() {
     try {
       const r = await clearAuth();
-      toast(`Auth cleared (${r.deleted} records removed). Now click Reconnect to get a new QR.`);
+      toast(`Auth cleared (${r.deleted} records removed). Click Reconnect, then pair again.`);
+      load();
     } catch (err) {
       toast(err.message, false);
     }
@@ -291,29 +294,66 @@ export default function Health() {
   if (error) return <ErrorState>{error}</ErrorState>;
   if (!data) return null;
 
-  const { memory, uptime, connected, nodeVersion, pid, platform } = data;
+  const { memory, uptime, connected, registered, nodeVersion, pid, platform } = data;
   // Bun can report heapTotal < heapUsed, so clamp to keep the ratio sane
   const heapPct = Math.min(100, Math.round((memory.heapUsed / memory.heapTotal) * 100));
   const heapTone = toneFor(heapPct);
 
+  // Plain-English connection status, mapped from the real bot state the
+  // backend reports (connected + registered booleans). No raw codes.
+  // - connected: live WhatsApp link.
+  // - registered but not connected: a session exists, the link is down.
+  // - not registered: no session at all, the bot needs pairing.
+  const connectionStatus = !registered
+    ? {
+        label: 'Needs pairing',
+        detail:
+          'No WhatsApp session. Pair below with a code, or scan the QR code on the bot page.',
+        tone: 'text-danger',
+        dot: 'bg-danger',
+      }
+    : !connected
+      ? {
+          label: 'Not connected',
+          detail:
+            'The bot has a session but lost its WhatsApp link. Try Reconnect below.',
+          tone: 'text-warning',
+          dot: 'bg-warning',
+        }
+      : {
+          label: 'Connected to WhatsApp',
+          detail: 'The bot is logged in and receiving messages.',
+          tone: 'text-success',
+          dot: 'bg-success animate-glow',
+        };
+
   return (
     <div>
       <PageHeader title='Bot Health' sub='Process stats · auto-refreshes every 10 s'>
-        <span
-          className={cx(
-            'flex items-center gap-[7px] text-[0.82rem]',
-            connected ? 'text-success' : 'text-danger',
-          )}
-        >
-          <span
-            className={cx(
-              'size-1.5 rounded-full',
-              connected ? 'bg-success animate-glow' : 'bg-danger',
-            )}
-          />
-          {connected ? 'WhatsApp Connected' : 'WhatsApp Disconnected'}
+        <span className={cx('flex items-center gap-[7px] text-[0.82rem]', connectionStatus.tone)}>
+          <span className={cx('size-1.5 rounded-full', connectionStatus.dot)} />
+          {connectionStatus.label}
         </span>
       </PageHeader>
+
+      {/* ── Connection status, plain English ────────────────────────────────── */}
+      <Card className='mb-3.5'>
+        <p className='text-[0.88rem] font-semibold'>{connectionStatus.label}</p>
+        <p className='text-[0.8rem] text-muted leading-relaxed mt-1'>
+          {connectionStatus.detail}
+        </p>
+        {!registered && (
+          <p className='text-[0.8rem] text-muted leading-relaxed mt-1'>
+            Steps: click <strong className='text-soft'>Reconnect</strong> below for a fresh
+            socket, then use <strong className='text-soft'>Login with Phone Number</strong> to
+            get a pairing code, or scan the new QR code on the{' '}
+            <a href='/' target='_blank' className='underline'>
+              bot page
+            </a>
+            . Once paired, Get Session ID works again.
+          </p>
+        )}
+      </Card>
 
       {/* ── Memory ──────────────────────────────────────────────────────────── */}
       <SectionLabel className='mt-0'>Memory</SectionLabel>
@@ -395,6 +435,11 @@ export default function Health() {
             After reconnecting (no credentials), use this to get a pairing code instead of scanning
             QR.
           </Hint>
+          {!registered && (
+            <p className='text-[0.8rem] text-warning leading-relaxed mt-1.5'>
+              The bot needs pairing right now. Enter the phone number below to get a code.
+            </p>
+          )}
           <div className='flex flex-wrap gap-2 mt-2.5'>
             <Input
               type='tel'
@@ -455,8 +500,13 @@ export default function Health() {
             it into another deploy as SESSION_ID. Read-only: it does not change, clear or re-pair
             this bot.
           </Hint>
+          {!registered && (
+            <p className='text-[0.8rem] text-warning leading-relaxed mt-1.5'>
+              No session to export yet. Pair the bot first, then this button works.
+            </p>
+          )}
           <div className='flex flex-wrap gap-2 mt-2.5'>
-            <Btn onClick={handleGetSessionId} disabled={sessionLoading}>
+            <Btn onClick={handleGetSessionId} disabled={sessionLoading || !registered}>
               {sessionLoading ? (
                 <>
                   <Spinner size='size-3.5' />
@@ -500,8 +550,8 @@ export default function Health() {
           label='Logout Bot'
           confirmLabel='Confirm Logout'
           loadingLabel='Logging out…'
-          description='Sends a proper logout signal to WhatsApp. The socket becomes unusable — click Reconnect afterwards to create a new one and get a fresh QR.'
-          warning='This disconnects the bot from WhatsApp immediately.'
+          description='Logs the bot out of WhatsApp and clears the saved session. The bot will need a fresh pairing before it can connect again. Use Reconnect plus a pairing code or QR afterwards.'
+          warning='This disconnects the bot from WhatsApp immediately and clears the saved session.'
           disabled={!connected}
           onConfirm={handleLogout}
         />

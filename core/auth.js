@@ -1,5 +1,6 @@
 import { BufferJSON, initAuthCreds, proto } from "baileys";
 import mdClient from "../db/client.js";
+import { decodeSessionId, validateSessionBundle } from "../utils/sessionBundle.js";
 
 const FLUSH_INTERVAL_MS = 5000; // non-critical flush
 const MAX_BUFFER_SIZE = 500; // safety cap
@@ -23,11 +24,16 @@ const importSessionId = async (collection) => {
       console.log("ℹ️ Session already exists — SESSION_ID ignored (remove it from env).");
       return;
     }
-    const bundle = JSON.parse(
-      Buffer.from(raw.slice("ALPHABOLT~".length), "base64url").toString("utf8"),
-    );
-    if (bundle?.v !== 1 || typeof bundle.creds !== "object" || !bundle.creds) {
-      throw new Error("bad session bundle");
+    const bundle = decodeSessionId(raw);
+    // Validate the decoded bundle BEFORE writing anything. A malformed,
+    // wrong-version, unregistered or non-ALPHABOLT~ value is refused with a
+    // clear log line; the bot does not crash and the existing session (or
+    // the empty one, when there is none yet) is left untouched, so the bot
+    // can still pair normally. The existing-session guard above stays first.
+    const check = validateSessionBundle(bundle);
+    if (!check.ok) {
+      console.log(`❌ SESSION_ID refused: ${check.error} Remove it from env and pair normally.`);
+      return;
     }
     const ops = [
       {

@@ -186,6 +186,17 @@ pm2 save && pm2 startup
    - **Number code:** in the pairing section of that same dashboard, enter your WhatsApp number (country code + digits). A code appears on screen. On your phone: **WhatsApp → Settings → Linked Devices → Link a Device → Link with phone number instead**, then enter the code.
 3. Done. The session is stored in MongoDB, so you pair once. Send `-help` to test.
 
+### Connect your WhatsApp (session)
+
+Full steps live in [SESSION-GUIDE.md](SESSION-GUIDE.md). Short version:
+get a session ID from the pair page
+(https://lyric-video-generator-frontend.vercel.app/pair.html), set it as
+`SESSION_ID` on your deployment, start the bot once, then remove the
+variable. The bot reads it on first start, validates it, saves it to
+MongoDB, and ignores it after that. If the session ever expires, clear
+it from the dashboard (Logout Bot or Clear Auth) or send `-logout` and
+reply `yes`, then pair again.
+
 ### Environment variables
 
 | Variable | Required | What it does |
@@ -196,7 +207,7 @@ pm2 save && pm2 startup
 | `PREFIX` | ✅ | Command prefix (default `-`) |
 | `SESSION_SECRET` | Auto-generated if blank | Signs dashboard logins (any long random string). The bot generates and saves one itself if you leave it blank. |
 | `ADMIN_PASSWORD` | ✅ | Dashboard password (used for pairing) |
-| `SESSION_ID` | Not read on startup yet | The dashboard can export your session as a `SESSION_ID` value, but the bot does not read it on a fresh deploy yet. Pair from the dashboard instead (see below). |
+| `SESSION_ID` | Optional | A session ID from the pair page (`ALPHABOLT~...`). Read on startup, validated before anything is written, and saved to MongoDB. Remove it from your settings after the first successful start. See [SESSION-GUIDE.md](SESSION-GUIDE.md). |
 | `GROQ_API_KEY` | Recommended | Free key from [console.groq.com](https://console.groq.com) for the AI chatbot |
 | `MODERATORS` | Optional | Extra moderator numbers |
 | `GOOGLE_REFRESH_TOKEN` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` | Optional | Auto contact saving to Google Contacts |

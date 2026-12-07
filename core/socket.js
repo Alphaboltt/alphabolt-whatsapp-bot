@@ -1,6 +1,6 @@
 import NodeCache from "node-cache";
 import makeWASocket, { makeCacheableSignalKeyStore } from "baileys";
-import { fetchLatestBaileysVersion } from "baileys";
+import { fetchLatestBaileysVersion, fetchLatestWaWebVersion } from "baileys";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { useMongoDBAuthState } from "./auth.js";
 import P from "pino";
@@ -48,23 +48,31 @@ export const cacheOutgoing = (sock, cache) => {
 let authStateCleanup = null;
 
 const socket = async () => {
-  // fetchLatestBaileysVersion has no timeout; a stalled fetch would wedge
-  // startup forever. Race it against a known-good fallback version.
-  const fetched = await Promise.race([
-    fetchLatestBaileysVersion(),
-    new Promise((resolve) =>
-      setTimeout(() => resolve({ version: [2, 3000, 1056491763], isLatest: false }), 20000),
-    ),
-  ]);
-  // WhatsApp's version endpoint can 404 (via proxy), returning a stale cached
-  // build that WA now rejects with 405. Never go below the known-good build.
+  // WhatsApp drops the socket with 428/405 when the web client version is
+  // stale. Fetch the live version WhatsApp Web itself serves on every
+  // connect, fall back to the Baileys repo version, never below the
+  // known-good build. The fetch helpers never throw: on failure they
+  // quietly return the stale bundled number, so take the newest of every
+  // candidate instead of trusting any single one.
   const FALLBACK_VERSION = [2, 3000, 1056491763];
-  const version =
-    !fetched.version || fetched.version[2] < FALLBACK_VERSION[2]
-      ? FALLBACK_VERSION
-      : fetched.version;
-  const isLatest = fetched.isLatest;
-  console.log(`using WA v${version.join(".")}, isLatest: ${isLatest}\n`);
+  const withTimeout = (p, ms) =>
+    Promise.race([
+      p.catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+    ]);
+  const candidates = [{ version: FALLBACK_VERSION, source: "hardcoded fallback" }];
+  const live = await withTimeout(fetchLatestWaWebVersion(), 20000);
+  if (live?.version) {
+    candidates.push({ version: live.version, source: "web.whatsapp.com live" });
+  }
+  const repo = await withTimeout(fetchLatestBaileysVersion(), 10000);
+  if (repo?.version) {
+    candidates.push({ version: repo.version, source: "baileys repo" });
+  }
+  candidates.sort((a, b) => b.version[2] - a.version[2]);
+  const best = candidates[0];
+  const version = best.version;
+  console.log(`using WA v${version.join(".")} (${best.source})\n`);
 
   // Cleanup previous auth state if exists (prevents memory leak on reconnect)
   if (authStateCleanup) {

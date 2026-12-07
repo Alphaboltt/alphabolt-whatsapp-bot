@@ -9,6 +9,7 @@ import { handleMostLikelyVote } from "../features/mostLikely.js";
 import { handleTriviaAnswer } from "../features/triviaGame.js";
 import { handleTicTacToeMove } from "../features/ticTacToe.js";
 import { handleWordChainMove } from "../features/wordChain.js";
+import { handleLogoutConfirm } from "../commands/owner/logout.js";
 import { startLiveScores } from "../features/liveScores.js";
 import { startFootballNews } from "../features/footballNews.js";
 import getGroupEvent from "./groupEvent.js";
@@ -96,6 +97,11 @@ const events = async (sock, startSock, cache) => {
             handleWordChainMove(sock, msg).catch((err) =>
               console.error("[wordChain]", err.message)
             );
+            // Owner "yes"/"no" reply confirming -logout (fire-and-forget;
+            // Stage 3: only consumes the message while a logout is pending)
+            handleLogoutConfirm(sock, msg).catch((err) =>
+              console.error("[logout]", err.message)
+            );
           }
 
           await Promise.all(
@@ -110,7 +116,7 @@ const events = async (sock, startSock, cache) => {
       }
 
       if (event["connection.update"]) {
-        await getConnectionUpdate(startSock, event["connection.update"]);
+        await getConnectionUpdate(startSock, event["connection.update"], sock);
         if (event["connection.update"].connection === "open") {
           // Pre-load every group so the first message after a restart isn't slow (not awaited)
           warmGroups(sock, cache);

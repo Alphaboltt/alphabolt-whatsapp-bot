@@ -11,6 +11,8 @@ import { pushActivity, getLogs, getActivity } from "../notify/adminEvents.js";
 import { getCommandStats } from "../db/cmdStats.js";
 import { getCookiesContent, saveCookies } from "../functions/cookieManager.js";
 import { buildSessionIdFromDocs } from "../utils/sessionBundle.js";
+import { clearMongoDBAuthState } from "../core/auth.js";
+import { setSock } from "../core/socketRef.js";
 import {
   checkAdminPassword,
   loginBlocked,
@@ -21,6 +23,18 @@ import {
 import { escapeHtml } from "../notify/telegram.js";
 
 const router = Router();
+
+// Tiny in-memory rate limit for the public pairing endpoint (5/hour/IP).
+// The dashboard is localhost-only, so req.ip here is the real client.
+const pairHits = new Map();
+const pairRateLimited = (ip) => {
+  const now = Date.now();
+  const hits = (pairHits.get(ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (hits.length >= 5) return true;
+  hits.push(now);
+  pairHits.set(ip, hits);
+  return false;
+};
 
 // New session id on login (prevents session fixation), then flag it as admin.
 const grantAdmin = (req, cb) =>
@@ -54,6 +68,9 @@ router.get("/api/status", (req, res) => {
 router.post("/api/pair", async (req, res) => {
   const { phoneNumber } = req.body;
   if (!phoneNumber) return res.status(400).json({ error: "Phone number required." });
+  if (pairRateLimited(req.ip || req.socket?.remoteAddress || "unknown")) {
+    return res.status(429).json({ error: "Too many pairing requests. Try again in an hour." });
+  }
 
   const sock = req.app.locals.sock;
   if (!sock) return res.status(503).json({ error: "Bot is not ready yet. Try again in a moment." });
@@ -66,14 +83,15 @@ router.post("/api/pair", async (req, res) => {
 
   try {
     const clean = String(phoneNumber).replace(/\D/g, "");
-    if (clean.length < 7)
+    if (clean.length < 7 || clean.length > 15)
       return res
         .status(400)
         .json({ error: "Invalid phone number — include country code, digits only." });
     const code = await sock.requestPairingCode(clean);
     res.json({ ok: true, code });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    // Never leak Baileys internals to the caller.
+    res.status(500).json({ error: "Could not reach WhatsApp to make a code. Try again in a moment." });
   }
 });
 
@@ -272,6 +290,10 @@ router.get("/api/admin/bot/health", requireAdmin, (req, res) => {
         external: mem.external,
       },
       connected: !!req.app.locals.sock?.user,
+      // registered = a WhatsApp session exists in AuthState. The dashboard
+      // maps connected + registered into plain English: connected, not
+      // connected (session exists, link lost), or needs pairing (no session).
+      registered: !!req.app.locals.sock?.authState?.creds?.registered,
       nodeVersion: process.version,
       pid: process.pid,
       platform: process.platform,
@@ -372,13 +394,28 @@ router.post("/api/admin/restart", requireAdmin, (req, res) => {
 });
 
 // ── API: Logout bot from WhatsApp (new) ───────────────────────────────────────
+// Logs the bot out AND clears the saved AuthState session, so a fresh
+// pairing is needed before it can connect again. Baileys logout() only
+// tells WhatsApp to drop this device; it does not delete the creds from
+// the database, so the wipe below is what makes the logout stick.
+// Recovery path after this: click Reconnect (fresh socket, new QR on the
+// bot page), then pair with a code or scan the QR. Only the AuthState
+// collection is wiped: groups, scores, settings, logs and every other
+// collection are untouched. The -logout owner command runs the same steps.
 router.post("/api/admin/logout-bot", requireAdmin, async (req, res) => {
   const sock = req.app.locals.sock;
   if (!sock) return res.status(503).json({ error: "Bot is not connected." });
   try {
     await sock.logout("Admin logout via dashboard");
+    const deleted = await clearMongoDBAuthState();
+    setSock(null);
     req.app.locals.sock = null;
-    res.json({ ok: true, message: "Bot logged out of WhatsApp. Restart the bot to reconnect." });
+    res.json({
+      ok: true,
+      deleted,
+      message:
+        "Bot logged out of WhatsApp and the saved session was cleared. Click Reconnect, then pair again with a code or QR.",
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -401,12 +438,14 @@ router.post("/api/admin/request-pair", requireAdmin, async (req, res) => {
   try {
     // Strip everything except digits
     const clean = phoneNumber.replace(/\D/g, "");
-    if (clean.length < 7) return res.status(400).json({ error: "Invalid phone number." });
+    if (clean.length < 7 || clean.length > 15)
+      return res.status(400).json({ error: "Invalid phone number." });
 
     const code = await sock.requestPairingCode(clean);
     res.json({ ok: true, code });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    // Never leak Baileys internals to the caller.
+    res.status(500).json({ error: "Could not reach WhatsApp to make a code. Try again in a moment." });
   }
 });
 
@@ -433,14 +472,35 @@ router.get("/api/admin/session-id", requireAdmin, async (req, res) => {
 });
 
 // ── API: Clear auth database (new) ────────────────────────────────────────────
+// THE single wipe path for a dead session: use this (dashboard Clear Auth
+// button) when the bot is stuck, expired or revoked and will not reconnect.
+// It deletes only AuthState docs via the shared clearMongoDBAuthState()
+// helper, the same wipe logout-bot and the -logout command run. Do not add
+// a second wipe path: every flow that clears the session goes through here.
+// After clearing, click Reconnect for a fresh socket, then pair with a
+// code or scan the new QR. Groups, scores, settings, logs and every other
+// collection are untouched.
 router.post("/api/admin/clear-auth", requireAdmin, async (req, res) => {
   try {
-    const authCollection = mdClient.db("MyBotDataDB").collection("AuthState");
-    const result = await authCollection.deleteMany({});
+    const deleted = await clearMongoDBAuthState();
+    // End the live socket too. Wiping the database alone is not enough:
+    // the still-running socket keeps its creds in memory and the next
+    // creds.update writes them straight back into the emptied collection.
+    // No logout() here: the session is already dead or stuck, so just
+    // close the connection. Reconnect then builds a fresh socket.
+    const sock = req.app.locals.sock;
+    if (sock) {
+      try {
+        if (sock.end) await sock.end();
+        else sock.ws?.close();
+      } catch {}
+      setSock(null);
+      req.app.locals.sock = null;
+    }
     res.json({
       ok: true,
-      deleted: result.deletedCount,
-      message: "Auth cleared. Restart the bot to get a new QR code or pairing code.",
+      deleted,
+      message: "Auth cleared and the connection closed. Click Reconnect, then pair again with a code or QR.",
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
