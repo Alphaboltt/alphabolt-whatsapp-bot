@@ -9,9 +9,9 @@
 // hash and document count afterwards. The identity check also runs
 // before asking for confirmation, so a wrong-device backup is refused
 // up front with a plain message instead of after a yes.
-// A plain-message "yes"/"no" confirm handler is exported below for
-// wiring into core/events.js (same pattern as -logout); until it is
-// wired, confirmation works through "-restore yes".
+// A plain-message "yes"/"no" confirm handler is exported below and wired
+// into core/events.js (same pattern as -logout); a bare "yes" reply from
+// the owner confirms, "-restore yes" works too.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mdClient from "../../db/client.js";

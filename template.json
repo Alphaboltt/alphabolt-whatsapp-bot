@@ -101,10 +101,6 @@
           "description": "Redis URL for the group metadata cache (e.g. Upstash rediss://...). Optional; the bot uses in-memory caches without it.",
           "required": false
         },
-        "SEARCH_ENGINE_KEY": {
-          "description": "Programmable Search Engine ID for the image search command.",
-          "required": false
-        },
         "SESSION_ID": {
           "description": "One-time session import (ALPHABOLT~... from the pair page or a dashboard export). Only used when the bot has no session yet. Remove it after the first successful start.",
           "required": false

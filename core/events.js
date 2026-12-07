@@ -19,6 +19,7 @@ import { handleTicTacToeMove } from "../features/ticTacToe.js";
 import { handleWordChainMove } from "../features/wordChain.js";
 import { handleHangmanGuess } from "../features/hangman.js";
 import { handleLogoutConfirm } from "../commands/owner/logout.js";
+import { handleRestoreConfirm } from "../commands/owner/restore.js";
 import { startLiveScores } from "../features/liveScores.js";
 import { startFootballNews } from "../features/footballNews.js";
 import getGroupEvent from "./groupEvent.js";
@@ -155,6 +156,12 @@ const events = async (sock, startSock, cache) => {
             // Owner "yes"/"no" reply confirming -logout (fire-and-forget;
             // Stage 3: only consumes the message while a logout is pending)
             handleLogoutConfirm(sock, msg).catch((err) => console.error("[logout]", err.message));
+            // Owner "yes"/"no" reply confirming -restore (fire-and-forget;
+            // Stage 10: wired like -logout, only consumes the message while
+            // a restore is pending)
+            handleRestoreConfirm(sock, msg).catch((err) =>
+              console.error("[restore confirm]", err.message),
+            );
           }
 
           await Promise.all(

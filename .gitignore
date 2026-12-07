@@ -10,6 +10,7 @@ backups
 baileys_auth_info
 test.json
 .env
+.env.bak*
 .idea
 .vscode
 .claude
