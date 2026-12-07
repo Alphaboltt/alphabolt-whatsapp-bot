@@ -55,10 +55,12 @@ const bucketMaps = {
   owner: commandsOwners,
 };
 // Ground truth from the Stage 1 audit, confirmed by loading the bot once,
-// plus the Stage 3 logout command:
-// 113 command files, 237 distinct command/alias keys, zero duplicates.
-const EXPECTED_FILES = { public: 24, members: 47, admins: 24, owner: 18 };
-const EXPECTED_KEYS = { public: 53, members: 108, admins: 39, owner: 37 };
+// plus the Stage 3 logout command and the five Stage 4 plugin commands
+// (install, reloadplugins, removeplugin in owner; plugins, plugininfo in
+// public): 118 command files, 242 distinct command/alias keys, zero
+// duplicates.
+const EXPECTED_FILES = { public: 26, members: 47, admins: 24, owner: 21 };
+const EXPECTED_KEYS = { public: 55, members: 108, admins: 39, owner: 40 };
 
 const countJsFiles = (dir) =>
   fs.readdirSync(path.join(repoRoot, dir)).filter((file) => file.endsWith(".js")).length;
@@ -87,7 +89,7 @@ const tallyCommandFiles = async () => {
 };
 
 describe("command loader", () => {
-  test("all 113 command files load without error", async () => {
+  test("all 118 command files load without error", async () => {
     await commandsReadyPromise;
     for (const [bucket, dir] of Object.entries(bucketDirs)) {
       expect(countJsFiles(dir)).toBe(EXPECTED_FILES[bucket]);
@@ -109,15 +111,15 @@ describe("command loader", () => {
   test("no duplicate command or alias registration", async () => {
     await commandsReadyPromise;
     const { files, distinct, duplicates } = await tallyCommandFiles();
-    expect(files).toBe(113);
+    expect(files).toBe(118);
     expect(duplicates).toEqual([]);
-    expect(distinct).toBe(237);
+    expect(distinct).toBe(242);
     const loaderTotal =
       Object.keys(commandsPublic).length +
       Object.keys(commandsMembers).length +
       Object.keys(commandsAdmins).length +
       Object.keys(commandsOwners).length;
-    expect(loaderTotal).toBe(237);
+    expect(loaderTotal).toBe(242);
     expect(distinct).toBe(loaderTotal);
   });
 
@@ -132,7 +134,7 @@ describe("command loader", () => {
       ...menus.adminCommands,
       ...menus.ownerCommands,
     ];
-    expect(all.length).toBe(113);
+    expect(all.length).toBe(118);
     for (const entry of all) {
       expect(Array.isArray(entry.cmd)).toBe(true);
       expect(entry.cmd.length).toBeGreaterThan(0);
@@ -141,6 +143,35 @@ describe("command loader", () => {
       expect(typeof entry.section).toBe("string");
     }
     expect(menus.directCommands).toBe(menus.publicCommands);
+  });
+
+  test("Stage 4 plugin commands appear in the help menu, in the right buckets", async () => {
+    const menus = await cmdToText();
+    const findDetail = (list, key) => list.find((entry) => entry.cmd.includes(key));
+    // Owner bucket, owner section: install, reloadplugins, removeplugin.
+    for (const key of ["install", "reloadplugins", "removeplugin"]) {
+      const entry = findDetail(menus.ownerCommands, key);
+      expect(entry, `${key} should be in the owner help menu`).toBeDefined();
+      expect(entry.section).toBe("owner");
+      expect(typeof entry.desc).toBe("string");
+      expect(typeof entry.usage).toBe("string");
+    }
+    // Public bucket, tools section: plugins, plugininfo.
+    for (const key of ["plugins", "plugininfo"]) {
+      const entry = findDetail(menus.publicCommands, key);
+      expect(entry, `${key} should be in the public help menu`).toBeDefined();
+      expect(entry.section).toBe("tools");
+    }
+    // The rename did not clobber the existing group admin command: -remove
+    // (with aliases kick/ban) is still the member-removal command.
+    const removeEntry = findDetail(menus.adminCommands, "remove");
+    expect(removeEntry).toBeDefined();
+    expect(removeEntry.cmd).toEqual(expect.arrayContaining(["remove", "kick", "ban"]));
+    expect(commandRegistry.lookup("removeplugin")).toEqual({
+      bucket: "owner",
+      handler: commandsOwners.removeplugin,
+    });
+    expect(commandRegistry.lookup("remove").bucket).toBe("admins");
   });
 });
 
@@ -154,7 +185,7 @@ describe("registry matches loader maps", () => {
       }
       expect(commandRegistry.count(bucket)).toBe(Object.keys(map).length);
     }
-    expect(commandRegistry.count()).toBe(237);
+    expect(commandRegistry.count()).toBe(242);
     // The loader exports the registry's own live objects, so a later
     // registration is visible to the dispatcher without a reload.
     expect(commandsPublic).toBe(commandRegistry.commands.public);

@@ -46,3 +46,7 @@ scripts/consent.log
 authstate-backup*.json
 data/
 tunnel-url.txt
+
+# Stage 4 installed plugins (runtime state, not source code)
+plugins/*
+!plugins/README.md

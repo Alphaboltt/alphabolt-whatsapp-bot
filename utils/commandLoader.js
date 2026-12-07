@@ -3,6 +3,7 @@ import util from "util";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { commandRegistry } from "./commandRegistry.js";
+import { pluginManager } from "./pluginManager.js";
 
 const readdir = util.promisify(fs.readdir);
 
@@ -83,7 +84,25 @@ const addCommands = async () => {
   await loadCommands(mainPath + "owner/", commandsOwners, ownerDetails, "owner");
   console.log(`✅ Loaded ${Object.keys(commandsOwners).length} owner commands`);
 
+  await loadPlugins();
+
   console.log("🎉 All commands loaded successfully!");
+};
+
+// Stage 4 plugins: loaded after the core commands, best-effort. A failed
+// plugin is marked failed in its manifest and never throws the boot.
+const loadPlugins = async () => {
+  try {
+    const results = await pluginManager.loadAllPlugins();
+    const loaded = results.filter((r) => r.ok).length;
+    const failed = results.filter((r) => !r.ok);
+    console.log(`🔌 Loaded ${loaded} plugin${loaded === 1 ? "" : "s"}`);
+    for (const failure of failed) {
+      console.warn(`⚠️ Plugin "${failure.name}" failed to load: ${failure.error}`);
+    }
+  } catch (error) {
+    console.error("❌ Error loading plugins (continuing without them):", error.message);
+  }
 };
 
 let commandsLoaded = false;
@@ -112,4 +131,5 @@ export {
   cmdToText,
   commandsReadyPromise,
   commandsLoaded,
+  loadPlugins,
 };
