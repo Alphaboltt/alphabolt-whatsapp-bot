@@ -162,6 +162,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["song", "play"],
+  section: "media",
   desc: "Download a song by name.",
   usage: "song | play | song [song name]",
   handler,

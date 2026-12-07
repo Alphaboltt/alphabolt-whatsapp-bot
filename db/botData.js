@@ -10,9 +10,14 @@ const createBotData = async () => {
         _id: "bot",
         youtube_session: "",
         disabledGlobally: [],
+        // Anti-call mode (Queen-Riam merge, Phase 1): "decline" (default,
+        // current behaviour), "off" (let calls ring), "block" (reject + block caller).
+        antiCall: "decline",
       });
     } else if (!res.disabledGlobally) {
       await bot.updateOne({ _id: "bot" }, { $set: { disabledGlobally: [] } });
+    } else if (res.antiCall === undefined) {
+      await bot.updateOne({ _id: "bot" }, { $set: { antiCall: "decline" } });
     }
   } catch (err) {
     console.log(err);

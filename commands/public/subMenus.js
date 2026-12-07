@@ -10,6 +10,10 @@ const GAMES = [
   ["whoami", "Guess the footballer or famous person from clues"],
   ["mostlikely", "Most Likely To: tag who fits, bot announces the winner"],
   ["love", "Love calculator for two people"],
+  ["gquiz", "General quiz: 10 questions, solo, bible / geography / science / history / sports / entertainment"],
+  ["gtrivia", "Trivia: one question, first correct answer in the group wins"],
+  ["ttt", "Tic-tac-toe: two players, type 1-9 to play"],
+  ["wcg", "Word Chain: reply with a word starting with the last letter of the previous word"],
 ];
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {

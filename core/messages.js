@@ -37,6 +37,7 @@ import { wasSentByBot } from "./socket.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
 import { saveChatMessage } from "../utils/chatLogger.js";
 import { getRankUp } from "../utils/ranks.js";
+import { enforceGroupProtection } from "../features/groupProtection.js";
 
 // Command status reactions: ⏳ while a command runs, ✅ when it finishes,
 // ❌ on error; the reaction is removed a few seconds later.
@@ -233,6 +234,12 @@ const getCommand = async (sock, msg, cache) => {
       "listResponseMessage",
       "stickerMessage",
       "documentMessage",
+      // audioMessage + contacts are in the list so group protection
+      // (anti-audio, anti-contact) can see them; they still never dispatch
+      // as commands (see the !isCmd return below).
+      "audioMessage",
+      "contactMessage",
+      "contactsArrayMessage",
     ];
 
     const extendedMessageOriginal =
@@ -477,8 +484,8 @@ const getCommand = async (sock, msg, cache) => {
       }
     }
 
-    // Return early for non-command sticker and document messages (no further processing needed)
-    if (!isCmd && (type == "stickerMessage" || type == "documentMessage")) return;
+    // (Non-command sticker/document messages return early below, after the
+    // group protection hook, so anti-sticker / anti-virus can still act.)
     //-------------------------------------------------------------------------------------------------------------//
 
     let groupMetadata = "";
@@ -561,6 +568,31 @@ const getCommand = async (sock, msg, cache) => {
     }
     //-------------------------------------------------------------------------------------------------------------//
     if (senderData?.isBlock) return;
+    // Group protection (Queen-Riam merge, Phase 1): anti-link, anti-badword,
+    // anti-spam, anti-media, anti-virus, anti-bot. Runs on group messages
+    // only, never on commands, and never on admins / owner / moderators.
+    // If it deletes the message, stop processing it entirely.
+    if (isGroup && !isCmd && groupData) {
+      const handled = await enforceGroupProtection({
+        sock,
+        msg,
+        from,
+        groupData,
+        groupMetadata,
+        senderJid,
+        isOwner,
+        isGroupAdmin: getGroupAdmins(groupMetadata?.participants)?.includes(senderJid) || false,
+        isModerator: await isModeratorJid(sock, senderJid, senderJidAlt).catch(() => false),
+        sendMessageWTyping,
+        botNumber,
+      }).catch((e) => {
+        console.error("[groupProtection error]", e.message);
+        return false;
+      });
+      if (handled) return;
+    }
+    // Return early for non-command sticker and document messages (no further processing needed)
+    if (!isCmd && (type == "stickerMessage" || type == "documentMessage")) return;
     // Log text messages to chat history for gemini summarization.
     // Only in groups where the bot is switched on (it used to log every group, even ones that never opted in),
     // and only after the blocked-user check.

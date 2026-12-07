@@ -25,6 +25,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["table", "standings", "league", "epl", "laliga", "seriea", "bundesliga", "ligue1"],
+  section: "football",
   desc: "League tables for Europe's top 5 leagues. Usage: -table epl | laliga | seriea | bundesliga | ligue1 (or just -epl, -laliga, etc.)",
   usage: "table [epl|laliga|seriea|bundesliga|ligue1]",
   handler,

@@ -70,6 +70,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["quiz", "footballquiz", "trivia"],
+  section: "games",
   desc: "Football quiz game for the group: join, pick your club, 20 questions each turn by turn.",
   usage: "quiz [top|stop|help]",
   handler,

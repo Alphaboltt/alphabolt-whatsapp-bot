@@ -137,6 +137,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["meme"],
+  section: "media",
   desc: "Get a random meme.",
   usage: "meme",
   handler,

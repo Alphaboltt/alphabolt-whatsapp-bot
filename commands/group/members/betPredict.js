@@ -71,6 +71,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["bet", "predict", "prediction", "props", "players"],
+  section: "football",
   desc: "Bet predictions from form and league position. -bet for today's matches, -bet <team> adds player props (most shots, shots on target lean, scorer, assists, saves). -props <team> for player props only.",
   usage: "bet | bet <team> | props <team>",
   handler,

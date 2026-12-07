@@ -64,6 +64,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["highlights", "highlight", "goalvideo", "goalvideos"],
+  section: "football",
   desc: "Get the official highlights link for a match. Example: -highlights Arsenal Chelsea",
   usage: "highlights <team> <team>",
   handler,

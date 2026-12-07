@@ -67,6 +67,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["wordgame", "words", "lettergame"],
+  section: "games",
   desc: "Word game for the group: random letter, any real word starting with it, last one standing wins.",
   usage: "wordgame [top|stop|help]",
   handler,

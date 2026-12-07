@@ -66,6 +66,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["whoami", "guesswho"],
+  section: "games",
   desc: "Who Am I game: guess the footballer or famous person from clues.",
   usage: "whoami [football|general|top|stop|help]",
   handler,

@@ -134,6 +134,7 @@ async function detectUrlType(url) {
 
 export default () => ({
   cmd: ["insta", "i"],
+  section: "media",
   desc: "Download an Instagram post from its link.",
   usage: "insta | i <url>",
   handler,

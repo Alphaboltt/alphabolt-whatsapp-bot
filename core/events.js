@@ -6,6 +6,9 @@ import { handleNigeriaQuizAnswer } from "../features/nigeriaQuiz.js";
 import { handleWordGameAnswer } from "../features/wordGame.js";
 import { handleWhoAmIAnswer } from "../features/whoAmI.js";
 import { handleMostLikelyVote } from "../features/mostLikely.js";
+import { handleTriviaAnswer } from "../features/triviaGame.js";
+import { handleTicTacToeMove } from "../features/ticTacToe.js";
+import { handleWordChainMove } from "../features/wordChain.js";
 import { startLiveScores } from "../features/liveScores.js";
 import { startFootballNews } from "../features/footballNews.js";
 import getGroupEvent from "./groupEvent.js";
@@ -80,6 +83,18 @@ const events = async (sock, startSock, cache) => {
             // Most Likely To votes (groups only, fire-and-forget)
             handleMostLikelyVote(sock, msg).catch((err) =>
               console.error("[mostLikely]", err.message)
+            );
+            // Trivia answers (groups only, fire-and-forget; Queen-Riam merge Phase 1)
+            handleTriviaAnswer(sock, msg).catch((err) =>
+              console.error("[trivia]", err.message)
+            );
+            // Tic-tac-toe moves (groups only, fire-and-forget; Queen-Riam merge Phase 1)
+            handleTicTacToeMove(sock, msg).catch((err) =>
+              console.error("[ttt]", err.message)
+            );
+            // Word Chain moves (groups only, fire-and-forget; Queen-Riam merge Phase 1)
+            handleWordChainMove(sock, msg).catch((err) =>
+              console.error("[wordChain]", err.message)
             );
           }
 

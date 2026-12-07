@@ -228,6 +228,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["sticker", "s"],
+  section: "media",
   desc: "Turn an image or video into a sticker, with optional pack, author and crop settings.",
   usage:
     "sticker | s [1-100] [pack <packname>] [author <authorname>] [crop/c] [top|bottom|left|right|center] [nometadata]",

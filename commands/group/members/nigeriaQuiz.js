@@ -73,6 +73,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["naijaquiz", "nigeriaquiz", "naija"],
+  section: "games",
   desc: "Nigeria quiz game for the group: 100-question bank, two modes. -naijaquiz race (first correct answer wins) or -naijaquiz join (type join, then turn-by-turn questions).",
   usage: "naijaquiz [race|join|top|stop|help]",
   handler,

@@ -189,6 +189,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["yt", "ytv", "vs"],
+  section: "media",
   desc: "Download a YouTube video from its link.",
   usage: "yt <youtube link>",
   handler,

@@ -144,6 +144,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["love", "couple"],
+  section: "games",
   desc: "Get a love score for two names or tagged people.",
   usage: "love name1 name2 | love name | love @user1 @user2 | reply",
   handler,

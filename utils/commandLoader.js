@@ -2,6 +2,7 @@ import fs from "fs";
 import util from "util";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import { sectionFor } from "./sections.js";
 
 const readdir = util.promisify(fs.readdir);
 
@@ -23,7 +24,7 @@ const groupDetails = [];
 const adminDetails = [];
 const ownerDetails = [];
 
-const loadCommands = async (dirPath, commandsObj, cmdDetails) => {
+const loadCommands = async (dirPath, commandsObj, cmdDetails, folder) => {
   let filenames = await readdir(dirPath);
   for (const file of filenames) {
     if (file.endsWith(".js")) {
@@ -58,7 +59,12 @@ const loadCommands = async (dirPath, commandsObj, cmdDetails) => {
           continue;
         }
 
-        cmdDetails.push({ cmd: cmd_info.cmd, desc: cmd_info.desc, usage: cmd_info.usage });
+        cmdDetails.push({
+          cmd: cmd_info.cmd,
+          desc: cmd_info.desc,
+          usage: cmd_info.usage,
+          section: sectionFor(cmd_info.section, folder),
+        });
         for (let c of cmd_info.cmd) {
           commandsObj[c] = cmd_info.handler;
         }
@@ -71,13 +77,13 @@ const loadCommands = async (dirPath, commandsObj, cmdDetails) => {
 
 const addCommands = async () => {
   console.log("📦 Loading commands...");
-  await loadCommands(mainPath + "public/", commandsPublic, publicDetails);
+  await loadCommands(mainPath + "public/", commandsPublic, publicDetails, "public");
   console.log(`✅ Loaded ${Object.keys(commandsPublic).length} public commands`);
-  await loadCommands(mainPath + "group/members/", commandsMembers, groupDetails);
+  await loadCommands(mainPath + "group/members/", commandsMembers, groupDetails, "members");
   console.log(`✅ Loaded ${Object.keys(commandsMembers).length} member commands`);
-  await loadCommands(mainPath + "group/admins/", commandsAdmins, adminDetails);
+  await loadCommands(mainPath + "group/admins/", commandsAdmins, adminDetails, "admins");
   console.log(`✅ Loaded ${Object.keys(commandsAdmins).length} admin commands`);
-  await loadCommands(mainPath + "owner/", commandsOwners, ownerDetails);
+  await loadCommands(mainPath + "owner/", commandsOwners, ownerDetails, "owner");
   console.log(`✅ Loaded ${Object.keys(commandsOwners).length} owner commands`);
 
   console.log("🎉 All commands loaded successfully!");

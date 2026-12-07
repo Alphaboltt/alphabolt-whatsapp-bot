@@ -19,6 +19,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["scores", "livescore", "livescores"],
+  section: "football",
   desc: "Today's top-5-league matches with live scores. Turn on automatic goal alerts with -toggle livescore on.",
   usage: "scores [help]",
   handler,

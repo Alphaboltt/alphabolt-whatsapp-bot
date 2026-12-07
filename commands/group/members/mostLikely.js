@@ -44,6 +44,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["mostlikely", "mlt"],
+  section: "games",
   desc: "Most Likely To voting game: tag who fits the prompt, bot announces the winner.",
   usage: "mostlikely [stop|help]",
   handler,

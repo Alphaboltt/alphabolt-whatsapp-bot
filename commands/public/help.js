@@ -2,6 +2,7 @@
 dotenv.config();
 
 import { cmdToText } from "../../utils/commandLoader.js";
+import { SECTION_META, SECTION_ORDER } from "../../utils/sections.js";
 import { askHeavy } from "../../utils/chat.js";
 
 const more = String.fromCharCode(8206);
@@ -91,6 +92,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `╭─❖ *📖 ${prefix}${found.cmd[0]}*\n` +
       `│ *Description:* ${found.desc}\n` +
       `│ *Usage:* \`${prefix}${found.usage}\`` +
+      (found.section ? `\n│ *Section:* ${SECTION_META[found.section] || found.section}` : "") +
       (aliases ? `\n│ *Aliases:* ${aliases}` : "") +
       `\n╰─❖`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
@@ -127,7 +129,20 @@ ${list.map(line).join("\n\n")}
 ❤️ Support: buymeamalt.com/@alphabolt
 ⚡ *Alphabolt Bot*`;
 
-  const totalGroup = publicCommands.length + groupCommands.length + adminCmd.length + ownerCmd.length;
+  // Commands grouped by section (Queen-Riam menu sections, Phase 1).
+  // Owner section is hidden from non-owners. Order follows SECTION_ORDER.
+  const allCommands = [...publicCommands, ...groupCommands, ...adminCommands, ...ownerCommands];
+  const visible = isOwner ? allCommands : allCommands.filter((c) => c.section !== "owner");
+  const bySection = (list) =>
+    SECTION_ORDER.map((s) => [s, list.filter((c) => (c.section || "public") === s)]).filter(
+      ([, list]) => list.length,
+    );
+  const sectionBlocks = (list) =>
+    bySection(list)
+      .map(([s, cmds]) => section(SECTION_META[s] || s.toUpperCase(), cmds))
+      .join("");
+
+  const totalGroup = allCommands.length;
   const header = (total) =>
     `⚡ *A L P H A B O L T  B O T* ⚡\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
@@ -136,29 +151,10 @@ ${list.map(line).join("\n\n")}
     `📦 Total commands: *${total}*\n` +
     `━━━━━━━━━━━━━━━━━━\n`;
 
-  const help =
-    header(totalGroup) +
-    readMore +
-    otherMenus +
-    section("🌐 PUBLIC", publicCommands) +
-    section("👥 GROUP", groupCommands) +
-    section("🛡️ ADMIN", adminCmd) +
-    section("👑 OWNER", ownerCmd) +
-    footer;
-
-  const totalDm = directCommands.length + groupCommands.length + adminCmd.length + ownerCmd.length;
-  const helpInDm =
-    header(totalDm) +
-    readMore +
-    otherMenus +
-    section("💬 DM COMMANDS", directCommands) +
-    section("👥 GROUP (use in groups)", groupCommands) +
-    section("🛡️ ADMIN", adminCmd) +
-    section("👑 OWNER", ownerCmd) +
-    footer;
+  const help = header(totalGroup) + readMore + otherMenus + sectionBlocks(visible) + footer;
 
   await sendMessageWTyping(from, {
-    text: isGroup ? help : helpInDm,
+    text: help,
   });
 };
 

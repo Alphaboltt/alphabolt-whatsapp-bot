@@ -55,6 +55,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["yta"],
+  section: "media",
   desc: "Download the audio of a YouTube video.",
   usage: "yta <youtube link>",
   handler,

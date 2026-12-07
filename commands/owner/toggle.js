@@ -10,6 +10,15 @@ const FEATURES = {
   only91: ["is91Only", "Only +91 numbers can join"],
   livescore: ["isLiveScoreOn", "Live football score updates (top 5 leagues)"],
   news: ["isNewsOn", "Automated football news (BBC, Sky, ESPN, Romano, Ornstein + more)"],
+  antispam: ["isAntiSpamOn", "Anti-spam (8+ messages in 10 seconds get deleted)"],
+  antimedia: ["isAntiMediaOn", "Anti-media (all images, videos, audio, stickers, files)"],
+  antiimage: ["isAntiImageOn", "Anti-image"],
+  antivideo: ["isAntiVideoOn", "Anti-video"],
+  antiaudio: ["isAntiAudioOn", "Anti-audio (voice notes included)"],
+  antisticker: ["isAntiStickerOn", "Anti-sticker"],
+  antibot: ["isAntiBotOn", "Anti-bot (messages sent by other bots)"],
+  antivirus: ["isAntiVirusOn", "Anti-virus (dangerous files: .apk, .exe, .bat, ...)"],
+  anticontact: ["isAntiContactOn", "Anti-contact (shared contacts)"],
 };
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
@@ -50,7 +59,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["toggle", "features"],
-  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore, news).",
+  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore, news, antispam, antimedia, antiimage, antivideo, antiaudio, antisticker, antibot, antivirus, anticontact).",
   usage: "toggle | toggle <feature> on|off",
   handler,
 });

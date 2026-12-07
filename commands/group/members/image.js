@@ -76,6 +76,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["image", "toimg"],
+  section: "media",
   desc: "Convert a sticker back into an image.",
   usage: "image | reply to a sticker",
   handler,

@@ -169,6 +169,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["fnews", "footballnews", "footynews"],
+  section: "football",
   desc: "Football news engine: latest headlines, engine status/sources, and owner controls for automatic news in this group (on/off, rumours, categories, limits).",
   usage: "fnews [status|sources|latest|category|settings|on|off|rumour on|off|breaking on|off|limit <n>|test|refresh]",
   handler,
