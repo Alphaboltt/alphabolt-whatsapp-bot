@@ -189,8 +189,9 @@ Networking, and pair your number. `template.json` is the one-click
 template spec for publishing your own marketplace template (`railway
 templates create` plus `railway templates publish` from a linked CLI
 session). If the Variables tab is empty after creating the project
-from GitHub, use the Raw Editor and paste the block in the README
-deploy section.
+from GitHub, use the Raw Editor (Variables, Raw Editor) and paste the
+required variables from the table above (or from `.env.example`),
+replacing the placeholder values with your own.
 
 ## VPS with Docker (recommended for full control)
 

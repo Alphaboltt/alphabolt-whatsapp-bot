@@ -21,7 +21,7 @@ sees exactly the English the bot always showed.
 
 ## Files
 
-- `utils/i18n.js` — `SUPPORTED_LANGS`, `t()`, `getLang()`, `setLang()`,
+- `utils/i18n.js`: `SUPPORTED_LANGS`, `t()`, `getLang()`, `setLang()`,
   `mergeTranslationManifest()`, `clearLangCache()`, `LANG_CACHE_TTL_MS`.
   It resolves the `Groups` / `Members` collections from the shared
   MongoDB client (`db/client.js`, database `MyBotDataDB`) via dynamic
@@ -32,10 +32,10 @@ sees exactly the English the bot always showed.
   database out of tests. In production the dispatcher has already
   loaded the real client, so this is just a registry lookup.
 - `lang/en.json`, `lang/ha.json`, `lang/fr.json`, `lang/es.json`,
-  `lang/pt.json`, `lang/hi.json` — nested JSON, dot-path keys.
-- `lang/stage5-<area>.translations.json` — translation manifests delivered
+  `lang/pt.json`, `lang/hi.json`: nested JSON, dot-path keys.
+- `lang/stage5-<area>.translations.json`: translation manifests delivered
   by later workers (see below). Loaded automatically at import time.
-- `commands/public/language.js` — the `-language` / `-lang` command.
+- `commands/public/language.js`: the `-language` / `-lang` command.
 
 ## The API contract (exact)
 
@@ -69,9 +69,9 @@ await setLang(scope, id, code)   // scope: "group" | "user"
 
 Resolution order, first hit wins:
 
-1. **Per-group setting** — `Groups.<chatJid>.lang`, when the chat is a
+1. **Per-group setting**: `Groups.<chatJid>.lang`, when the chat is a
    group (`@g.us`). The group language beats the sender's own language.
-2. **Per-user setting** — `Members.<senderJid>.lang`.
+2. **Per-user setting**: `Members.<senderJid>.lang`.
 3. **Default `"en"`**.
 
 Results are cached in memory for **5 minutes** (`LANG_CACHE_TTL_MS`) under
@@ -109,16 +109,16 @@ and pass it to `t()`. No other dispatch behaviour changed.
 Public bucket, in-handler role checks (anyone may run it; setting is
 guarded):
 
-- `-language` — lists the six languages, the current language for this
+- `-language`: lists the six languages, the current language for this
   chat/user, and which scope a set would affect.
-- `-language <code>` — sets it. In a **group** this sets the GROUP
+- `-language <code>`: sets it. In a **group** this sets the GROUP
   language and only group admins, moderators or the owner may do it. In a
   **DM** anyone sets their OWN language.
 - Alias: `-lang`.
 - Every reply goes through `t()`, and the success reply is written in the
   language that was just set, so the user sees it work immediately.
 
-## Key-naming convention (for workers B and C)
+## Key-naming convention (for feature workers)
 
 All new keys added after Stage 5 live under one namespace:
 
@@ -141,13 +141,15 @@ stage5.<area>.<key>
 - Placeholders are `{name}` style and must be spelled the same in every
   language. If a translation drops a placeholder, the English value is
   used for that placeholder position only in the sense that the raw
-  `{name}` text stays visible — check every language renders the
+  `{name}` text stays visible: check every language renders the
   placeholders it is given.
 
 ## How later workers add keys: the translation manifest
 
-Workers B and C do **not** edit `lang/<code>.json` directly. They deliver
-one manifest file per feature area:
+Feature workers do **not** edit `lang/<code>.json` directly. They
+deliver one manifest file per feature area. Two manifests already
+ship with the bot as examples: `lang/stage5-features.translations.json`
+and `lang/stage5-groups.translations.json`.
 
 ```
 lang/stage5-<area>.translations.json
@@ -201,16 +203,16 @@ Rules:
 
 Translated in all six languages in this stage:
 
-- `common.*` — `ok`, `error`, `useInGroupOnly`, `onlyAdmin`, `onlyOwner`,
+- `common.*`: `ok`, `error`, `useInGroupOnly`, `onlyAdmin`, `onlyOwner`,
   `noPermission`, `loading`, `done`, plus the dispatcher strings
   `commandBlocked`, `globallyDisabled`, `didYouMean`, `botOff`.
-- `menu.*` — the `-help` headings: title, greeting, prefix line, total
+- `menu.*`: the `-help` headings: title, greeting, prefix line, total
   commands, other-menus heading, help hint, support line, and all nine
   section titles.
-- `help.*` — the `-help` detail view labels and the "no command found" /
+- `help.*`: the `-help` detail view labels and the "no command found" /
   "try these" replies.
-- `language.*` — every reply of the `-language` command itself.
-- `toggle.*` — the 18 feature labels from `-toggle`, plus its title and
+- `language.*`: every reply of the `-language` command itself.
+- `toggle.*`: the 18 feature labels from `-toggle`, plus its title and
   hint. The keys are translated now so the toggle list can be wired
   later; `-toggle` itself is **not** rewired in this stage.
 
@@ -222,13 +224,13 @@ and the generic error reply).
 
 ## What is NOT covered
 
-- Every other command's strings. The other 118 commands still send
+- Every other command's strings. The other 120 command files still send
   hardcoded English. That is deliberate: Stage 5 is the foundation, and
-  workers B and C translate their own areas with manifests (above).
+  feature workers translate their own areas with manifests (above).
   Nothing was machine-translated in bulk.
 - `-toggle` output (keys exist, wiring comes later).
 - Bolt AI replies, football news, live scores, quizzes and games text.
-- The dashboard (web UI) — language settings are in-chat only for now.
+- The dashboard (web UI): language settings are in-chat only for now.
 - Right-to-left or locale-specific date/number formatting. Hindi strings
   use Devanagari script; everything else is Latin script.
 
@@ -238,7 +240,7 @@ The English strings are the bot's own existing words. The Hausa, French,
 Spanish, Portuguese and Hindi translations were written by the agent that
 built this stage, not by a native speaker and not by a professional
 translator. They are short, plain sentences written carefully, but they
-can be wrong — especially Hausa and Hindi, where a wrong word can change
+can be wrong: especially Hausa and Hindi, where a wrong word can change
 the meaning. If a speaker of any of these languages reports a bad string,
 fix the value in `lang/<code>.json` (or in the owning manifest); do not
 change the key. The fallback chain means a corrected English value always

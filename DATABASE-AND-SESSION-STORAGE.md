@@ -97,18 +97,20 @@ never mix keys from different sessions, and why the buffered
 non-critical writes in `core/auth.js` are read back from the buffer
 first: a get within 5 seconds of a set must see the new value.
 
-### 2d. No device-3 backup exists
+### 2d. Backups must match the device
 
 The live bot is WhatsApp device 3, identity
-`15519003377:3@s.whatsapp.net`. The backup files on disk are from
-device 1 (December 3) and device 2 (December 6). There is no backup of
-the device-3 session. Restoring a device-1 or device-2 backup onto
-the live login would not restore anything: it would replace working
-keys with keys from a different device, break the login, and could log
-the number out elsewhere. Rule: a session belongs to one device
-identity. Backups, restores, exports and migrations must all check
-that identity, and refuse when it does not match. The restore tool
-enforces this; the rule is restated wherever a session moves.
+`15519003377:3@s.whatsapp.net`. A first device-3 backup was made on
+2026-12-07 (see section 3b), and new ones are made with `-backup` or
+from the dashboard Session panel. The old backup files on disk are
+from device 1 (December 3) and device 2 (December 6). Restoring a
+device-1 or device-2 backup onto the live login would not restore
+anything: it would replace working keys with keys from a different
+device, break the login, and could log the number out elsewhere.
+Rule: a session belongs to one device identity. Backups, restores,
+exports and migrations must all check that identity, and refuse when
+it does not match. The restore tool enforces this; the rule is
+restated wherever a session moves.
 
 ### 2e. MongoDB is a single point of failure
 
@@ -219,50 +221,53 @@ values refused with nothing written), the `core/auth.js` wiring, and
 the mock guard test proving the fake database client is active.
 
 **What this worker deliberately does not change.** The other 19
-collections stay in MongoDB. The dashboard session export and Clear
-Auth routes still read the MongoDB `AuthState` collection directly,
-so they only work while the store is MongoDB; making them
-store-aware is follow-up work, not this worker. No restart, deploy
-or GitHub push was done, and the live database was never touched.
+collections stay in MongoDB. The dashboard session export still reads
+the MongoDB `AuthState` collection directly, so export only works
+while the store is MongoDB: a file-store bot gets a plain 501 saying
+to use the session backup instead. Clear Auth and Logout Bot now
+clear the session through the configured store, so they work for both
+stores. Making the export store-aware is still follow-up work. No
+restart, deploy or GitHub push was done, and the live database was
+never touched.
 
-### 3b. Sibling worker: backup and restore system (contract only)
+### 3b. Sibling worker: backup and restore system (done)
 
-A second Stage 6 worker is building the backup and restore tools;
-this worker does not implement them, it only states the contract
-they must meet so the pieces fit. The backup tool takes a scheduled
-and on-demand snapshot of the session (and, in time, the other
-collections that would be painful to lose), stores it where a machine
-replacement cannot take it with it, and records which device identity
-the snapshot belongs to. The restore tool puts a snapshot back only
-after checking that identity: a migrated or restored session keeps
-its device identity, a snapshot from a different device is refused
-rather than applied, and keys from two devices are never mixed into
-one store. Restore is explicit and logged, never automatic, and it
-refuses to run while the bot is connected with a live session unless
-the operator confirms the bot is stopped. Migration between stores
-goes through these tools: export from the old store, import into the
-new one, with the identity check in the middle. Until that worker
-lands, the migration steps in section 4 below are the manual form of
-the same contract, using the dashboard session export.
+The backup and restore tools are built and live. The backup tool
+takes a scheduled and on-demand snapshot of the session, stores it
+where a machine replacement cannot take it with it, and records
+which device identity the snapshot belongs to. The restore tool puts
+a snapshot back only after checking that identity: a migrated or
+restored session keeps its device identity, a snapshot from a
+different device is refused rather than applied, and keys from two
+devices are never mixed into one store. Restore is explicit and
+logged, never automatic, and it refuses to run while the bot is
+connected with a live session unless the operator confirms the bot
+is stopped. Migration between stores goes through these tools:
+export from the old store, import into the new one, with the
+identity check in the middle.
 
-### 3c. Sibling worker: database health (contract only)
+What exists now: the `-backup` and `-restore` owner commands, the
+dashboard Session panel (`dashboard/src/pages/Session.jsx`) with
+backup list, new backup, and a guarded restore with a confirm step,
+and the tests `tests/sessionBackup.test.js` (15 tests) and
+`tests/sessionRestore.test.js` (18 tests). The first device-3 backup
+was made on 2026-12-07, and a guarded restore later added back
+missing documents without touching the live creds.
 
-A third Stage 6 worker is building database health checks; this
-worker does not implement them. The contract is: read-only checks
-over `MyBotDataDB` that report, never mutate. They cover whether the
+### 3c. Sibling worker: database health (done, dashboard wiring open)
+
+The database health checks are built and live as the `-dbcheck`
+owner command (`commands/owner/dbcheck.js`, 7 tests in
+`tests/dbHealth.test.js`). They are read-only checks over
+`MyBotDataDB` that report, never mutate. They cover whether the
 database answers at all, how many documents each collection holds
 and how fast the hot ones are growing, whether the `Groups`
 `members.id` index is present and being used, and whether the
 `AuthState` collection looks sane (one creds document, key counts in
-the expected range, no orphaned generations). Results go to the
-dashboard health page and to the owner as an alert when something is
-wrong, for example a collection growing without bound or the session
-collection suddenly shrinking, which is what an accidental wipe
-looks like from the inside. The checks must never write to
-`AuthState` and must never log session material. The stats helpers
-this worker provides (`getStats()` on the factory, per-store stats
-functions) are the data source the health worker reads from; the
-health worker adds the scheduling, thresholds and alerting.
+the expected range, no orphaned generations). The checks never write
+to `AuthState` and never log session material. What is still open:
+the results do not yet reach the dashboard health page or the owner
+as an alert; today they are only available by running `-dbcheck`.
 
 ## 4. Choosing a store and moving between stores
 
@@ -286,9 +291,9 @@ health worker adds the scheduling, thresholds and alerting.
 
 ### 4b. Moving a session between stores
 
-1. Back up the live session first. Until the backup tool lands, use
-   the dashboard session export (Health page) and keep the exported
-   value somewhere safe and private.
+1. Back up the live session first with `-backup` or from the
+   dashboard Session panel, and keep the backup somewhere safe and
+   private.
 2. Export the session as a `SESSION_ID` from the deployment that
    owns it. The exported value belongs to that device identity.
 3. On the new deployment, set `SESSION_STORE` to the new store and
@@ -315,9 +320,12 @@ number; never commit a session directory, a backup file or a
   `SESSION_STORE=file`, pair once, restart, and confirm the login
   survives. Do not force a restart of the live bot for this; wait for
   a natural restart window.
-- A first real device-3 backup. The backup worker's tool is the way
-  to get one; until it exists, the dashboard session export is the
-  manual route, and it must be stored privately.
-- A decision on the dashboard: its session export and Clear Auth
-  buttons still assume MongoDB. Either they learn the configured
-  store, or they say so plainly when the store is `file`.
+- Fresh device-3 backups on a regular basis. The first one was made
+  on 2026-12-07 with the backup tool; keep making them with
+  `-backup` or from the dashboard Session panel, and keep them
+  somewhere a machine replacement cannot take.
+- A decision on the dashboard: its session export still assumes
+  MongoDB (a file-store bot gets a plain 501). Clear Auth and Logout
+  Bot already work through the configured store. Either the export
+  learns the configured store, or it keeps saying so plainly when
+  the store is `file`.

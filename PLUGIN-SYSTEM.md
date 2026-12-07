@@ -6,13 +6,11 @@ A way for the owner to add new commands to the bot without touching the core
 code and without restarting the bot. A plugin is one JavaScript file that
 exports one command, in the exact same shape as a core command file.
 
-This design is informed by Queen-Riam's readable `lib/pluginLoader.js`
-(two plugin directories, live load, dependency detection, per-file removal).
-Nothing is copied from it. Queen-Riam installs any URL with no checks and
-runs `npm install` for whatever a plugin declares. Alphabolt does the
-opposite: trusted sources only, owner confirmation before any fetch, a
-checksum recorded at install, no automatic dependency installation, and a
-restricted context for plugin code.
+This design puts safety first: trusted sources only, owner
+confirmation before any fetch, a checksum recorded at install, no
+automatic dependency installation, and a restricted context for
+plugin code. A plugin is never installed from an untrusted URL, and
+no package is ever installed for it automatically.
 
 ## Plugin file shape
 
@@ -56,15 +54,15 @@ Rules for a plugin file:
 
 `ctx` given to a plugin handler:
 
-- `ctx.reply(textOrMessage)` — send a message back to the chat.
-- `ctx.args` — the command arguments, split on spaces.
-- `ctx.text` — the full argument text.
-- `ctx.from` — the chat JID.
-- `ctx.senderJid`, `ctx.senderName` — who sent the command.
-- `ctx.isGroup`, `ctx.groupId` — group info.
-- `ctx.prefix` — the bot prefix (`-`).
-- `ctx.config` — this plugin's stored config object.
-- `ctx.plugin` — `{ name, version }`.
+- `ctx.reply(textOrMessage)`: send a message back to the chat.
+- `ctx.args`: the command arguments, split on spaces.
+- `ctx.text`: the full argument text.
+- `ctx.from`: the chat JID.
+- `ctx.senderJid`, `ctx.senderName`: who sent the command.
+- `ctx.isGroup`, `ctx.groupId`: group info.
+- `ctx.prefix`: the bot prefix (`-`).
+- `ctx.config`: this plugin's stored config object.
+- `ctx.plugin`: `{ name, version }`.
 
 A plugin does NOT get: the WhatsApp socket, session credentials, environment
 variables, the MongoDB client, or filesystem access outside `plugins/`.

@@ -87,16 +87,18 @@ Today this page only holds the YouTube download cookies. It uses
 
 ### Login page (`/login`)
 
-The admin password login. It uses `POST /api/admin/login` and
-`GET /api/admin/me`. Google sign in exists on the server but the login
-page only shows the password form.
+The login page shows the password form and, when Google login is
+configured, a Sign in with Google button. It uses
+`POST /api/admin/login` and `GET /api/admin/me`.
 
-## What Stage 8 adds
+## What Stage 8 added
 
-Stage 8 adds backend support for three new panels. Worker B builds the
-pages; this section is the contract for those pages.
+Stage 8 added backend support for three new panels, and the pages are
+built: Session (`dashboard/src/pages/Session.jsx`) and Plugins
+(`dashboard/src/pages/Plugins.jsx`), both routed in the dashboard.
+This section documents them.
 
-### Session panel (new)
+### Session panel
 
 A panel for the WhatsApp login session: which store holds it, how many
 session records exist, the list of session backups on disk, a button to
@@ -133,7 +135,7 @@ Endpoints:
   after. Returns `insertedCount`, `skippedCount`, `totalInBackup`,
   `liveTotalAfter`, `credsUnchanged`, and a plain English `message`.
 
-### Plugins panel (new)
+### Plugins panel
 
 A panel for the plugin system from Stage 4: the installed plugins with
 their status, the trusted source list, install from a URL with a warning

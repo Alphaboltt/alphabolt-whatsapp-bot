@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <meta name="description" content="Alphabolt WhatsApp Bot. Sound stickers, group games, AI chatbot, auto contact saving, downloads and more. Deploy your own on Railway, Heroku, Render, Koyeb, Bot Hosting, Katabump or a VPS." />
-<link rel="icon" href="data:," />
+<link rel="icon" type="image/png" href="assets/logo.png" />
 <title>Alphabolt WhatsApp Bot</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -56,6 +56,8 @@
   @media(min-width:900px){ header{padding:84px 0 96px} }
   .hero-grid{display:grid; gap:48px; align-items:center}
   @media(min-width:960px){ .hero-grid{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:56px} }
+  .hero-banner{width:100%; height:auto; border-radius:20px; border:1px solid var(--stroke); margin-bottom:44px}
+  .site-logo{display:block; width:76px; height:76px; border-radius:22px; box-shadow:0 12px 32px rgba(124,58,237,.35); margin-bottom:20px}
 
   .badge{
     display:inline-flex; align-items:center; gap:8px;
@@ -483,8 +485,10 @@
   <div class="glow glow-a"></div>
   <div class="glow glow-b"></div>
   <div class="wrap">
+    <img class="hero-banner" src="assets/banner.png" alt="Alphabolt WhatsApp Bot banner" width="1600" height="500" />
     <div class="hero-grid">
       <div class="rise">
+        <img class="site-logo" src="assets/logo.png" alt="Alphabolt logo" width="76" height="76" />
         <span class="badge"><span class="dot"></span> Live on WhatsApp, ready to deploy</span>
         <h1>Alphabolt<br /><span class="grad">WhatsApp Bot</span></h1>
         <p class="tagline">Your WhatsApp, supercharged.</p>
