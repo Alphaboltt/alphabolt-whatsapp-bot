@@ -1,279 +1,48 @@
-import { BufferJSON, initAuthCreds, proto } from "baileys";
-import mdClient from "../db/client.js";
-import { decodeSessionId, validateSessionBundle } from "../utils/sessionBundle.js";
+// Auth state wiring (Stage 6).
+//
+// The session store implementations live in utils/sessionStore.js (the
+// factory) and utils/fileSessionStore.js (the file backend). This file
+// keeps the import names the rest of the bot already uses, so
+// core/socket.js, routes/admin.js, commands/owner/logout.js and the
+// scripts keep working with no changes.
+//
+//   useMongoDBAuthState()   legacy entry point. Routes through the store
+//                           factory: MongoDB when SESSION_STORE is unset,
+//                           the file store when SESSION_STORE=file. Kept
+//                           under its old name so the socket still starts
+//                           exactly as before; new code should call
+//                           useSessionAuthState() instead.
+//   useSessionAuthState()   the canonical entry point, same behaviour.
+//   clearMongoDBAuthState() clears the MongoDB AuthState collection only.
+//                           For the file store, use clearFileAuthState()
+//                           from utils/fileSessionStore.js, or the factory
+//                           createSessionStore().clear().
+//   getAuthStateStats()     stats for the MongoDB AuthState collection
+//                           only. File-store stats live in
+//                           utils/fileSessionStore.js (getFileAuthStateStats),
+//                           or the factory createSessionStore().getStats().
+import {
+  createSessionStore,
+  useSessionAuthState,
+  clearMongoAuthState,
+  getMongoAuthStateStats,
+} from "../utils/sessionStore.js";
 
-const FLUSH_INTERVAL_MS = 5000; // non-critical flush
-const MAX_BUFFER_SIZE = 500; // safety cap
+// Legacy entry point, kept for core/socket.js. Now routes through the
+// factory so SESSION_STORE=file takes effect on the next restart with no
+// socket change. MongoDB remains the default with zero behaviour change
+// when the variable is unset.
+const useMongoDBAuthState = async () => useSessionAuthState();
 
+// MongoDB-only helpers, unchanged. They always touch the MongoDB
+// AuthState collection, whatever SESSION_STORE says.
+const clearMongoDBAuthState = async () => clearMongoAuthState();
+const getAuthStateStats = async () => getMongoAuthStateStats();
 
-// ── SESSION_ID import (alphalogs.site/pair) ───────────────────────────────
-// If the bot has no session yet and SESSION_ID is set (ALPHABOLT~<base64>),
-// decode it into the AuthState collection once, then the bot connects with
-// it like a normally paired session. Never overwrites an existing session.
-// Remove SESSION_ID from the deploy env after the first successful boot.
-const importSessionId = async (collection) => {
-  const raw = process.env.SESSION_ID;
-  if (!raw) return;
-  if (!raw.startsWith("ALPHABOLT~")) {
-    console.log("⚠️ SESSION_ID set but not an ALPHABOLT~ value — ignoring.");
-    return;
-  }
-  try {
-    const existing = await collection.findOne({ _id: "creds" });
-    if (existing?.value) {
-      console.log("ℹ️ Session already exists — SESSION_ID ignored (remove it from env).");
-      return;
-    }
-    const bundle = decodeSessionId(raw);
-    // Validate the decoded bundle BEFORE writing anything. A malformed,
-    // wrong-version, unregistered or non-ALPHABOLT~ value is refused with a
-    // clear log line; the bot does not crash and the existing session (or
-    // the empty one, when there is none yet) is left untouched, so the bot
-    // can still pair normally. The existing-session guard above stays first.
-    const check = validateSessionBundle(bundle);
-    if (!check.ok) {
-      console.log(`❌ SESSION_ID refused: ${check.error} Remove it from env and pair normally.`);
-      return;
-    }
-    const ops = [
-      {
-        updateOne: {
-          filter: { _id: "creds" },
-          update: { $set: { value: JSON.stringify(bundle.creds, BufferJSON.replacer) } },
-          upsert: true,
-        },
-      },
-    ];
-    let keyCount = 0;
-    for (const [key, value] of Object.entries(bundle.keys || {})) {
-      ops.push({
-        updateOne: {
-          filter: { _id: key },
-          update: { $set: { value: JSON.stringify(value, BufferJSON.replacer) } },
-          upsert: true,
-        },
-      });
-      keyCount++;
-    }
-    await collection.bulkWrite(ops, { ordered: false });
-    console.log(`✅ Imported SESSION_ID (creds + ${keyCount} keys). Remove SESSION_ID from env.`);
-  } catch (err) {
-    console.log("❌ SESSION_ID could not be imported:", err.message);
-  }
+export {
+  useMongoDBAuthState,
+  useSessionAuthState,
+  clearMongoDBAuthState,
+  getAuthStateStats,
+  createSessionStore,
 };
-
-const useMongoDBAuthState = async () => {
-  const collection = mdClient.db("MyBotDataDB").collection("AuthState");
-
-  await importSessionId(collection);
-
-  // in-memory buffer for non-critical writes
-  const buffer = new Map();
-  let flushTimer = null;
-
-  const CRITICAL_PREFIXES = ["creds", "session", "pre-key", "sender-key"];
-
-  const isCritical = (key) => CRITICAL_PREFIXES.some((p) => key.startsWith(p));
-
-  // ───────────────── READ ─────────────────
-  const readData = async (key) => {
-    const doc = await collection.findOne({ _id: key });
-    if (!doc?.value) return null;
-    return JSON.parse(doc.value, BufferJSON.reviver);
-  };
-
-  // ───────────────── WRITE (critical) ─────────────────
-  const writeCriticalBulk = async (ops) => {
-    if (!ops.length) return;
-    await collection.bulkWrite(ops, { ordered: false });
-  };
-
-  // ───────────────── BUFFER (non-critical) ─────────────────
-  const bufferWrite = (key, value) => {
-    buffer.set(key, value);
-
-    if (buffer.size >= MAX_BUFFER_SIZE) {
-      flushBuffer().catch(() => {});
-    }
-  };
-
-  const flushBuffer = async () => {
-    if (!buffer.size) return;
-
-    const ops = [];
-    for (const [key, value] of buffer) {
-      ops.push({
-        updateOne: {
-          filter: { _id: key },
-          update: {
-            $set: {
-              value: JSON.stringify(value, BufferJSON.replacer),
-            },
-          },
-          upsert: true,
-        },
-      });
-    }
-
-    const entries = [...buffer];
-    buffer.clear();
-    try {
-      await collection.bulkWrite(ops, { ordered: false });
-    } catch (err) {
-      // put them back (unless newer values arrived meanwhile) so a failed flush isn't silent data loss
-      for (const [k, v] of entries) if (!buffer.has(k)) buffer.set(k, v);
-      throw err;
-    }
-  };
-
-  // background flush loop
-  flushTimer = setInterval(() => {
-    flushBuffer().catch(() => {});
-  }, FLUSH_INTERVAL_MS);
-
-  // ───────────────── CREDS ─────────────────
-  const creds = (await readData("creds")) || initAuthCreds();
-
-  // ───────────────── STATE ─────────────────
-  return {
-    state: {
-      creds,
-      keys: {
-        get: async (type, ids) => {
-          const keys = ids.map((id) => `${type}-${id}`);
-          const byKey = {};
-          // Non-critical keys can still be waiting in the flush buffer: read those first, else a get
-          // within 5s of a set returns stale/missing data.
-          const missing = [];
-          for (const key of keys) {
-            if (buffer.has(key)) byKey[key] = buffer.get(key);
-            else missing.push(key);
-          }
-          if (missing.length) {
-            const docs = await collection.find({ _id: { $in: missing } }).toArray();
-            for (const doc of docs) {
-              if (doc?.value) byKey[doc._id] = JSON.parse(doc.value, BufferJSON.reviver);
-            }
-          }
-          const data = {};
-          for (const id of ids) {
-            let value = byKey[`${type}-${id}`] ?? null;
-            if (type === "app-state-sync-key" && value) {
-              value = proto.Message.AppStateSyncKeyData.fromObject(value);
-            }
-            data[id] = value;
-          }
-          return data;
-        },
-
-        set: async (data) => {
-          const criticalOps = [];
-
-          for (const category in data) {
-            for (const id in data[category]) {
-              const value = data[category][id];
-              const key = `${category}-${id}`;
-
-              // Baileys signals deletion (used pre-keys, dropped sessions, ...) with null. These were skipped,
-              // so nothing was ever removed. Drop any pending buffered write first so it can't resurrect the key.
-              if (value == null) {
-                buffer.delete(key);
-                criticalOps.push({ deleteOne: { filter: { _id: key } } });
-                continue;
-              }
-
-              if (isCritical(key)) {
-                criticalOps.push({
-                  updateOne: {
-                    filter: { _id: key },
-                    update: {
-                      $set: {
-                        value: JSON.stringify(value, BufferJSON.replacer),
-                      },
-                    },
-                    upsert: true,
-                  },
-                });
-              } else {
-                bufferWrite(key, value);
-              }
-            }
-          }
-
-          await writeCriticalBulk(criticalOps);
-        },
-      },
-    },
-
-    saveCreds: async () => {
-      await collection.updateOne(
-        { _id: "creds" },
-        { $set: { value: JSON.stringify(creds, BufferJSON.replacer) } },
-        { upsert: true },
-      );
-    },
-
-    // Cleanup function to prevent memory leaks on reconnection
-    cleanup: () => {
-      if (flushTimer) {
-        clearInterval(flushTimer);
-        flushTimer = null;
-      }
-      // Flush remaining buffer before clearing
-      flushBuffer().catch(() => {});
-      buffer.clear();
-      console.log("🧹 Auth state cleanup completed");
-    },
-  };
-};
-
-const clearMongoDBAuthState = async () => {
-  try {
-    const collection = mdClient.db("MyBotDataDB").collection("AuthState");
-    const result = await collection.deleteMany({});
-    console.log(`🗑️ Cleared ${result.deletedCount} auth state documents from MongoDB`);
-    return result.deletedCount;
-  } catch (error) {
-    console.error("Error clearing MongoDB auth state:", error);
-    return 0;
-  }
-};
-
-const getAuthStateStats = async () => {
-  try {
-    const collection = mdClient.db("MyBotDataDB").collection("AuthState");
-    const count = await collection.countDocuments();
-
-    // Count by type
-    const types = await collection
-      .aggregate([
-        {
-          $project: {
-            type: {
-              $arrayElemAt: [{ $split: ["$_id", "-"] }, 0],
-            },
-          },
-        },
-        {
-          $group: {
-            _id: "$type",
-            count: { $sum: 1 },
-          },
-        },
-      ])
-      .toArray();
-
-    return {
-      total: count,
-      byType: types.reduce((acc, item) => {
-        acc[item._id] = item.count;
-        return acc;
-      }, {}),
-    };
-  } catch (error) {
-    console.error("Error getting auth state stats:", error);
-    return { total: 0, byType: {} };
-  }
-};
-
-export { useMongoDBAuthState, clearMongoDBAuthState, getAuthStateStats };

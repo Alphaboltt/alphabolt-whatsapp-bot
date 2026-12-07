@@ -11,7 +11,7 @@ import { pushActivity, getLogs, getActivity } from "../notify/adminEvents.js";
 import { getCommandStats } from "../db/cmdStats.js";
 import { getCookiesContent, saveCookies } from "../functions/cookieManager.js";
 import { buildSessionIdFromDocs } from "../utils/sessionBundle.js";
-import { clearMongoDBAuthState } from "../core/auth.js";
+import { clearMongoDBAuthState, getAuthStateStats } from "../core/auth.js";
 import { setSock } from "../core/socketRef.js";
 import {
   checkAdminPassword,
@@ -54,12 +54,41 @@ function requireAdmin(req, res, next) {
   return res.redirect("/admin/login");
 }
 
+// AuthState stats are cached briefly: the QR page and the dashboard poll
+// this endpoint every few seconds, and the count + by-type aggregation
+// scans the AuthState collection. The ping below still runs on every poll
+// (it is cheap), so a dead database is reported at once even while the
+// stats are served from cache.
+const AUTH_STATS_TTL_MS = 30_000;
+let authStatsCache = null;
+
+const getCachedAuthStateStats = async () => {
+  const now = Date.now();
+  if (authStatsCache && now - authStatsCache.at < AUTH_STATS_TTL_MS)
+    return authStatsCache.data;
+  const data = await getAuthStateStats();
+  authStatsCache = { at: now, data };
+  return data;
+};
+
 // ── Public bot status (no auth — used by index.ejs to poll connection state) ──
-router.get("/api/status", (req, res) => {
+router.get("/api/status", async (req, res) => {
   const sock = req.app.locals.sock;
+  let db;
+  try {
+    // Cheap liveness check: a ping, never a scan.
+    await mdClient.db("MyBotDataDB").command({ ping: 1 });
+    const authState = await getCachedAuthStateStats();
+    db = { ok: true, authState };
+  } catch (err) {
+    // A dead database must never crash this endpoint: report it and keep
+    // serving the connection state.
+    db = { ok: false, error: err?.message || "Database unavailable." };
+  }
   res.json({
     connected: !!sock?.user,
     registered: !!sock?.authState?.creds?.registered,
+    db,
   });
 });
 

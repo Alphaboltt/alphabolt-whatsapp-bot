@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { MongoClient, ServerApiVersion } from "mongodb";
+import { ensureIndexes } from "./indexes.js";
 
 dotenv.config();
 
@@ -31,6 +32,10 @@ const mdClient = new MongoClient(uri, {
     await db
       .collection("Groups")
       .createIndex({ "members.id": 1 }, { background: true, sparse: true });
+
+    // Stage 6: indexes for the hot query patterns (see db/indexes.js).
+    // Same safe pattern as above: idempotent, background builds.
+    await ensureIndexes(db);
   } catch (err) {
     console.error("Error connecting to MongoDB:", err);
   }
