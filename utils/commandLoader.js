@@ -2,7 +2,7 @@ import fs from "fs";
 import util from "util";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
-import { sectionFor } from "./sections.js";
+import { commandRegistry } from "./commandRegistry.js";
 
 const readdir = util.promisify(fs.readdir);
 
@@ -12,17 +12,20 @@ const __dirname = path.dirname(__filename);
 
 const mainPath = path.join(__dirname, "../commands/");
 
-let commandsPublic = {};
-let commandsMembers = {};
-let commandsAdmins = {};
-let commandsOwners = {};
+// Alias -> handler maps, owned by the command registry. These are the same
+// live objects the dispatcher reads, so commands registered later (Stage 4
+// plugins) are visible to the dispatcher without a reload.
+const commandsPublic = commandRegistry.commands.public;
+const commandsMembers = commandRegistry.commands.members;
+const commandsAdmins = commandRegistry.commands.admins;
+const commandsOwners = commandRegistry.commands.owner;
 
 // Populated once by addCommands() and reused by cmdToText() — avoids re-scanning
 // and re-importing every command file on every -help/-owner/-admin call.
-const publicDetails = [];
-const groupDetails = [];
-const adminDetails = [];
-const ownerDetails = [];
+const publicDetails = commandRegistry.details.public;
+const groupDetails = commandRegistry.details.members;
+const adminDetails = commandRegistry.details.admins;
+const ownerDetails = commandRegistry.details.owner;
 
 const loadCommands = async (dirPath, commandsObj, cmdDetails, folder) => {
   let filenames = await readdir(dirPath);
@@ -59,15 +62,9 @@ const loadCommands = async (dirPath, commandsObj, cmdDetails, folder) => {
           continue;
         }
 
-        cmdDetails.push({
-          cmd: cmd_info.cmd,
-          desc: cmd_info.desc,
-          usage: cmd_info.usage,
-          section: sectionFor(cmd_info.section, folder),
-        });
-        for (let c of cmd_info.cmd) {
-          commandsObj[c] = cmd_info.handler;
-        }
+        // Register every alias plus the help menu detail entry. The registry
+        // warns and skips duplicates instead of silently overwriting.
+        commandRegistry.registerCommand(folder, cmd_info);
       } catch (error) {
         console.error(`❌ Error loading ${file}:`, error.message);
       }

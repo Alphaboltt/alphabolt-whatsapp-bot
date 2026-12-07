@@ -1,29 +1,15 @@
-﻿import { readFileEfficiently } from "../../utils/file.js";
-
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping } = msgInfoObj;
 
-  try {
-    const imageBuffer = await readFileEfficiently("./assets/donate.png");
-    await sendMessageWTyping(
-      from,
-      {
-        image: imageBuffer,
-        caption:
-          "Enjoying this bot? Support Alphabolt here:\nhttps://buymeamalt.com/@alphabolt",
-      },
-      { quoted: msg },
-    );
-  } catch (err) {
-    console.error("Failed to load donation image:", err.message);
-    await sendMessageWTyping(
-      from,
-      {
-        text: "Enjoying this bot? Support Alphabolt here:\nhttps://buymeamalt.com/@alphabolt",
-      },
-      { quoted: msg },
-    );
-  }
+  // The old code read ./assets/donate.png, which does not exist in the repo,
+  // so the image send always failed. Send the text/link card directly.
+  await sendMessageWTyping(
+    from,
+    {
+      text: "Enjoying this bot? Support Alphabolt here:\nhttps://buymeamalt.com/@alphabolt",
+    },
+    { quoted: msg },
+  );
 };
 
 export default () => ({

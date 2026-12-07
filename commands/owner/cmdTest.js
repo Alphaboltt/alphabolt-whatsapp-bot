@@ -1,7 +1,18 @@
+/*
+ * ═══════════════════════════════════════════════════════════════════════════
+ * WARNING — REMOTE CODE EXECUTION. This command runs arbitrary JavaScript on
+ * the server with the bot's full privileges: it can read every secret in the
+ * environment, read and rewrite the database, and send WhatsApp messages as
+ * the bot. It is OFF unless the owner sets ENABLE_EVAL=true exactly, and it
+ * only ever runs for the owner (isOwner). NEVER enable it on a shared or
+ * public deployment, and NEVER set ENABLE_EVAL=true and leave it on.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, evv, isOwner } = msgInfoObj;
 
   // eval = full server access (env secrets, DB). Real owner only, and off unless explicitly enabled.
+  // Both gates must pass: the flag must be exactly "true" AND the sender must be the owner.
   if (process.env.ENABLE_EVAL !== "true") {
     return sendMessageWTyping(
       from,

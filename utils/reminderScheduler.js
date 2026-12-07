@@ -4,9 +4,9 @@ import { getSock } from "../core/socketRef.js";
 
 const MAX_ATTEMPTS = 3;
 
-const formatIST = (date) =>
-  new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+const formatWAT = (date) =>
+  new Intl.DateTimeFormat("en-NG", {
+    timeZone: "Africa/Lagos",
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -42,7 +42,7 @@ export const checkReminders = async () => {
         if (sender?.isBlock) continue;
 
         const isGroup = reminder.from !== reminder.jid;
-        const text = `⏰ *Reminder!*\n\n📝 ${reminder.text}\n\n_Set for ${formatIST(reminder.remindAt)} IST_`;
+        const text = `⏰ *Reminder!*\n\n📝 ${reminder.text}\n\n_Set for ${formatWAT(reminder.remindAt)} WAT_`;
 
         try {
           if (isGroup) {

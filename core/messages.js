@@ -10,7 +10,7 @@ import messageQueue from "../queue/messageQueue.js";
 import notifyOwner from "../notify/owner.js";
 import { escapeHtml } from "../notify/telegram.js";
 import { readFileEfficiently } from "../utils/file.js";
-import { getGroupMeta, setGroupMeta, delGroupMeta } from "../cache/redisCache.js";
+import { getGroupMeta, setGroupMeta, delGroupMeta, checkRateLimit } from "../cache/redisCache.js";
 
 const prefix = process.env.PREFIX;
 import { isModeratorJid } from "../utils/roles.js"; // moderators come from MODERATORS only (see utils/roles.js)
@@ -702,12 +702,16 @@ const getCommand = async (sock, msg, cache) => {
     //---------------------------------------------------NO-CMD----------------------------------------------------//
     if (!isCmd) return;
     //-------------------------------------------------------------------------------------------------------------//
-    // Rate limit: 3 calls per 5s per user per command (owners exempt)
-    // if (!isOwner) {
-    // const allowed = await checkRateLimit(senderJid, command);
-    // if (!allowed) return console.log("Rate limit exceeded for", senderJid, "command:", command);
-
-    // }
+    // Rate limit: 3 calls per 5s per user per command. Owners and moderators
+    // are exempt, so the owner can never be locked out of their own bot.
+    // Runs before command lookup; unknown commands are rate-limited too.
+    if (!isOwner && !(await isModeratorJid(sock, senderJid, senderJidAlt))) {
+      const allowed = await checkRateLimit(senderJid, command);
+      if (!allowed) {
+        console.log("Rate limit exceeded for", senderJid, "command:", command);
+        return;
+      }
+    }
     const isKnown = !!(
       commandsPublic[command] ||
       commandsMembers[command] ||

@@ -22,11 +22,11 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check"
+    "fmt:check": "oxfmt --check",
+    "test": "bun test"
   },
   "dependencies": {
     "@erickwendel/meme-maker": "^3.0.0",
-    "@google/generative-ai": "^0.24.1",
     "@napi-rs/canvas": "^1.2.0",
     "axios": "^1.21.1",
     "baileys": "7.0.0-rc14",
@@ -46,9 +46,7 @@
     "genius-lyrics-api": "^3.2.1",
     "google-tts-api": "^0.0.6",
     "https-proxy-agent": "^9.1.0",
-    "inshorts-api": "github:jacktheboss220/inshorts-api",
     "jsdom": "^26.1.0",
-    "mime": "^4.1.2",
     "mongodb": "^6.22.0",
     "node-cache": "^5.1.2",
     "node-webpmux": "^3.2.1",
@@ -58,11 +56,9 @@
     "redis": "^6.4.0",
     "snapsave-downloader": "github:jacktheboss220/insta-downloader",
     "twitter-api-v2": "^1.31.0",
-    "urban-dictionary": "github:jacktheboss220/urban-dictionary",
     "wa-sticker-formatter": "^3.6.0",
     "ws": "^8.23.0",
-    "youtube-dl-exec": "^3.1.19",
-    "yt-search": "^2.13.1"
+    "youtube-dl-exec": "^3.1.19"
   },
   "devDependencies": {
     "oxfmt": "^0.72.0",

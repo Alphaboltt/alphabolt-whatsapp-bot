@@ -1,22 +1,17 @@
-import axios from "axios";
-
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping } = msgInfoObj;
-  const proURl = "https://programming-quotesapi.vercel.app/api/random";
-  await axios(proURl, { timeout: 8000 })
-    .then((res) => {
-      let mess = `💻 *Programming Quote*\n\n_"${res.data.quote}"_\n\n— *${res.data.author}*`;
-      sendMessageWTyping(from, { text: mess }, { quoted: msg });
-    })
-    .catch((err) => {
-      sendMessageWTyping(from, { text: err.toString() }, { quoted: msg });
-      console.log(err);
-    });
+  // The programming-quotesapi.vercel.app upstream this command used is dead,
+  // so no quote can be fetched. Reply clearly instead of failing silently.
+  return sendMessageWTyping(
+    from,
+    { text: "Programming quotes are unavailable right now. Please try again later." },
+    { quoted: msg },
+  );
 };
 
 export default () => ({
   cmd: ["proquote", "pqoute"],
-  desc: "Get a random programming quote.",
+  desc: "Get a random programming quote. (Currently unavailable.)",
   usage: "proquote",
   handler,
 });

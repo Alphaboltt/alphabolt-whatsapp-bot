@@ -16,7 +16,7 @@ const parseRelative = (str) => {
   return ms > 0 && ms <= MAX_MS ? ms : null;
 };
 
-// "1:30PM", "9AM", "13:30" → Date in IST, or null
+// "1:30PM", "9AM", "13:30" → Date in WAT (Africa/Lagos), or null
 const parseSpecificTime = (str) => {
   const m12 = str?.match(/^(\d{1,2})(?::(\d{2}))?(am|pm)$/i);
   const m24 = str?.match(/^(\d{1,2}):(\d{2})$/);
@@ -35,18 +35,18 @@ const parseSpecificTime = (str) => {
   if (h > 23 || min > 59) return null;
 
   const now = new Date();
-  // today's date in IST as YYYY-MM-DD
-  const istDate = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  // build ISO with explicit IST offset so JS parses correctly
-  let target = new Date(`${istDate}T${pad(h)}:${pad(min)}:00+05:30`);
+  // today's date in WAT as YYYY-MM-DD
+  const watDate = now.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+  // build ISO with explicit WAT offset so JS parses correctly
+  let target = new Date(`${watDate}T${pad(h)}:${pad(min)}:00+01:00`);
   // if that time already passed today, move to tomorrow
   if (target <= now) target = new Date(target.getTime() + 86_400_000);
   return target;
 };
 
-const formatIST = (date) =>
-  new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+const formatWAT = (date) =>
+  new Intl.DateTimeFormat("en-NG", {
+    timeZone: "Africa/Lagos",
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -58,8 +58,8 @@ const formatIST = (date) =>
 const MAX_NATURAL_CHARS = 300;
 
 const nowPrompt = () =>
-  new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+  new Intl.DateTimeFormat("en-NG", {
+    timeZone: "Africa/Lagos",
     dateStyle: "full",
     timeStyle: "short",
     hour12: false,
@@ -67,7 +67,7 @@ const nowPrompt = () =>
 
 const NATURAL_SYSTEM = `You turn a reminder request into JSON. Reply with ONLY one JSON object, no prose:
 {"at":"YYYY-MM-DDTHH:mm","text":"...","repeat":"daily"|"weekly"|null}
-- "at" is the first time to fire, in IST (24-hour), and must be in the future. A time of day with no date means its next occurrence.
+- "at" is the first time to fire, in WAT (Africa/Lagos, 24-hour), and must be in the future. A time of day with no date means its next occurrence.
 - "text" is what to remind about, in the user's own language, without the time words.
 - "repeat" is only set when the user asks for it ("every day", "every Monday").
 If no time can be determined, reply {"error":true}.`;
@@ -80,7 +80,7 @@ const parseNatural = async (input) => {
     raw = await askHeavy(
       [
         { role: "system", content: NATURAL_SYSTEM },
-        { role: "user", content: `Current time (IST): ${nowPrompt()}\nRequest: ${input}` },
+        { role: "user", content: `Current time (WAT): ${nowPrompt()}\nRequest: ${input}` },
       ],
       { maxTokens: 150 },
     );
@@ -95,7 +95,7 @@ const parseNatural = async (input) => {
     return null;
   }
   const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(data?.at)
-    ? new Date(`${data.at}:00+05:30`)
+    ? new Date(`${data.at}:00+01:00`)
     : null;
   const text = typeof data?.text === "string" ? data.text.trim() : "";
   if (!at || isNaN(at) || at <= new Date() || !text) return null;
@@ -112,7 +112,7 @@ const HELP_TEXT =
   `*Or just say it:* \`remind tomorrow 6pm call mom\`\n\n` +
   `*Time formats:*\n` +
   `• \`10m\` \`2h\` \`3d\` \`1w\` _(max 7 days)_\n` +
-  `• \`1:30PM\` \`9AM\` \`13:30\` _(IST, today or tomorrow)_\n\n` +
+  `• \`1:30PM\` \`9AM\` \`13:30\` _(WAT, today or tomorrow)_\n\n` +
   `*Examples:*\n` +
   `\`remind 30m call mom\`\n` +
   `\`remind 9:00AM standup repeat daily\`\n` +
@@ -131,7 +131,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     const lines = pending
       .map((r, i) => {
         const repeatNote = r.repeat ? ` _(repeats ${r.repeat})_` : "";
-        return `*${i + 1}.* ${r.text}${repeatNote}\n    ⏰ ${formatIST(r.remindAt)} IST`;
+        return `*${i + 1}.* ${r.text}${repeatNote}\n    ⏰ ${formatWAT(r.remindAt)} WAT`;
       })
       .join("\n\n");
     return sendMessageWTyping(
@@ -207,7 +207,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       return sendMessageWTyping(
         from,
         {
-          text: `❌ Couldn't understand the time in \`${input.slice(0, 60)}\`.\nUse: \`10m\` \`2h\` \`3d\` \`1w\`, \`1:30PM\` \`9AM\` \`13:30\` (IST), or e.g. \`remind tomorrow 6pm call mom\`.`,
+          text: `❌ Couldn't understand the time in \`${input.slice(0, 60)}\`.\nUse: \`10m\` \`2h\` \`3d\` \`1w\`, \`1:30PM\` \`9AM\` \`13:30\` (WAT), or e.g. \`remind tomorrow 6pm call mom\`.`,
         },
         { quoted: msg },
       );
@@ -234,7 +234,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   return sendMessageWTyping(
     from,
     {
-      text: `✅ *Reminder set!*\n\n📝 _${text}_\n⏰ ${formatIST(remindAt)} IST${repeatNote}`,
+      text: `✅ *Reminder set!*\n\n📝 _${text}_\n⏰ ${formatWAT(remindAt)} WAT${repeatNote}`,
     },
     { quoted: msg },
   );
@@ -242,7 +242,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["remind", "reminder"],
-  desc: "Set a reminder (up to 1 week), with optional repeat. Times are in IST; plain-English times work too.",
+  desc: "Set a reminder (up to 1 week), with optional repeat. Times are in WAT (Nigeria time); plain-English times work too.",
   usage:
     "remind <10m|2h|1:30PM|tomorrow 6pm> <message> [repeat daily|weekly] | remind list | remind cancel <n>",
   handler,

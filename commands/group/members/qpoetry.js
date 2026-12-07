@@ -4,9 +4,55 @@ const readMore = more.repeat(4001);
 
 const poetURL = "https://poetrydb.org/";
 
+const formatPoem = (poem) => {
+  let mess = `\n-------------------------------------------------------------\n\n: ${poem.author} : \n-------------------------------------------------------------\n\nTitle: ${poem.title}\n\n-------------------------------------------------------------\n\n${readMore}`;
+  Object.values(poem.lines || []).forEach((value) => {
+    mess += value.trim() + "\n";
+  });
+  mess += "\n-------------------------------------------------------------";
+  return mess;
+};
+
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, evv } = msgInfoObj;
-  if (!args) return sendMessageWTyping(from, { text: "Provide author argument." }, { quoted: msg });
+
+  // No author given: return a random poem (pick a random author, then a
+  // random poem by that author), as the description promises.
+  if (args.length == 0) {
+    try {
+      const authorsRes = await axios.get(poetURL + "author", { timeout: 8000 });
+      const authors = authorsRes.data.authors;
+      if (!authors || !authors.length) {
+        return sendMessageWTyping(
+          from,
+          { text: "Sorry, I could not load any poems right now. Please try again later." },
+          { quoted: msg },
+        );
+      }
+      const randomAuthor = authors[Math.floor(Math.random() * authors.length)];
+      const poemsRes = await axios.get(poetURL + "author/" + encodeURIComponent(randomAuthor), {
+        timeout: 8000,
+      });
+      const poems = poemsRes.data;
+      if (!Array.isArray(poems) || !poems.length) {
+        return sendMessageWTyping(
+          from,
+          { text: "Sorry, I could not load a poem right now. Please try again later." },
+          { quoted: msg },
+        );
+      }
+      const poem = poems[Math.floor(Math.random() * poems.length)];
+      return sendMessageWTyping(from, { text: formatPoem(poem) }, { quoted: msg });
+    } catch (err) {
+      console.log(err);
+      return sendMessageWTyping(
+        from,
+        { text: "Sorry, I could not load a poem right now. Please try again later." },
+        { quoted: msg },
+      );
+    }
+  }
+
   if (args.length == 1 && args[0].toLowerCase() == "authors") {
     await axios(poetURL + "/author", { timeout: 8000 })
       .then((res) => {
@@ -24,15 +70,14 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       })
       .catch((err) => {
         console.log(err);
+        sendMessageWTyping(
+          from,
+          { text: "Sorry, I could not load the authors list right now. Please try again later." },
+          { quoted: msg },
+        );
       });
     return;
   }
-  if (args.length == 0)
-    return sendMessageWTyping(
-      from,
-      { text: `Enter author.\n add authors to know all auther.` },
-      { quoted: msg },
-    );
   if (args.includes("author") && args.includes("title")) {
     let author = evv
       .substring(evv.indexOf("author") + 7, evv.lastIndexOf("title"))
@@ -61,6 +106,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       })
       .catch((err) => {
         console.log(err);
+        sendMessageWTyping(
+          from,
+          { text: "Sorry, I could not find that poem right now. Please try again later." },
+          { quoted: msg },
+        );
       });
   } else if (args.includes("author")) {
     let author = evv
@@ -83,7 +133,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         }
       })
       .catch((err) => {
-        sendMessageWTyping(from, { text: err.toString() }, { quoted: msg });
+        sendMessageWTyping(
+          from,
+          { text: "Sorry, I could not find poems by that author right now. Please try again later." },
+          { quoted: msg },
+        );
         console.log(err);
       });
   } else {
@@ -94,6 +148,6 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 export default () => ({
   cmd: ["qpt", "qpoetry"],
   desc: "Get a random poem, optionally by author.",
-  usage: "qpoetry <author>",
+  usage: "qpoetry | qpoetry <author> | qpoetry authors",
   handler,
 });

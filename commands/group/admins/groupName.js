@@ -3,6 +3,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   if (!args[0]) return sendMessageWTyping(from, { text: "Provide name." }, { quoted: msg });
   try {
     await sock.groupUpdateSubject(from, evv);
+    sendMessageWTyping(from, { text: `Group name changed to "${evv}".` }, { quoted: msg });
   } catch (err) {
     sendMessageWTyping(from, { text: err.toString() }, { quoted: msg });
   }

@@ -43,7 +43,9 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   if (!REMOVE_BG_KEY)
     return sendMessageWTyping(
       from,
-      { text: "```Remove BG API Key is Missing```" },
+      {
+        text: "Background removal is unavailable right now. It needs a valid remove.bg API key. Please ask the owner to add one.",
+      },
       { quoted: msg },
     );
 
@@ -83,8 +85,14 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         memoryManager.safeUnlink(outputPath);
       }
     } catch (err) {
-      console.log("Status : ", err.status);
-      sendMessageWTyping(from, { text: err.toString() }, { quoted: msg });
+      console.log("Status : ", err.status, err.message);
+      sendMessageWTyping(
+        from,
+        {
+          text: "Sorry, background removal failed. It needs a valid remove.bg API key. Please ask the owner to add one.",
+        },
+        { quoted: msg },
+      );
       memoryManager.safeUnlink(media);
     }
   } else {

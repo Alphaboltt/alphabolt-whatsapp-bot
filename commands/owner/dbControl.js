@@ -1,7 +1,6 @@
 import { getGroupData, group } from "../../db/groupData.js";
 import { getMemberData, member } from "../../db/members.js";
 import { getBotData, bot } from "../../db/botData.js";
-import { extractPhoneNumber } from "../../utils/lid.js";
 
 const updateData = async (collection, id, data, value, sendMessageWTyping, from, msg) => {
   if (value.match(/^[0-9]+$/)) value = Number(value);
@@ -13,7 +12,7 @@ const updateData = async (collection, id, data, value, sendMessageWTyping, from,
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, command, extendedMessageOriginal, isOwner } = msgInfoObj;
-  // Writes arbitrary DB fields — real owner only, moderators can't use it.
+  // Writes arbitrary DB fields. Real owner only, moderators can't use it.
   if (!isOwner) return sendMessageWTyping(from, { text: "❌ Owner only." }, { quoted: msg });
   let data, value, id, collection, getDataFunc;
 
@@ -29,8 +28,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       }
       collection = member;
       getDataFunc = getMemberData;
-      // Normalize to PN-based JID for DB consistency
-      id = extractPhoneNumber(extendedMessageOriginal.participant);
+      // Member docs are keyed by the full JID, so use the replied-to
+      // participant's JID as-is. Stripping it to bare digits (the old
+      // extractPhoneNumber call) returned null on reads and created
+      // orphan docs on writes.
+      id = extendedMessageOriginal.participant;
       break;
     case "bot":
       collection = bot;

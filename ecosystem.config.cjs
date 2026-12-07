@@ -2,7 +2,7 @@
 module.exports = {
   apps: [
     {
-      name: "eva-bot",
+      name: "alphabolt-bot",
       script: "index.js",
       // Same runtime the bot is run with by hand; .env is loaded from this directory.
       cwd: __dirname,

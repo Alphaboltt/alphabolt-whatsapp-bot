@@ -400,7 +400,19 @@ async function startServer() {
   // handleNewSock() is called by the onNewSock hook inside connection.js,
   // so app.locals.sock and connection.update listener are both set up there.
 
+  // POST /send — gated (Stage 2 security fix): this endpoint sends WhatsApp
+  // messages as the bot, so it must never be open to the network. Allowed only
+  // for a logged-in dashboard admin (same req.session.isAdmin check the admin
+  // routes use) or a request that arrived over the local loopback interface.
+  // The loopback check uses the real TCP peer address (req.socket), not req.ip,
+  // so a spoofed X-Forwarded-For header cannot bypass it.
   app.post("/send", async (req, res) => {
+    const peer = req.socket?.remoteAddress;
+    const isLocalhost = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+    if (req.session?.isAdmin !== true && !isLocalhost) {
+      return res.status(403).send({ message: "Forbidden" });
+    }
+
     const { to, message } = req.body;
     if (!to || !message) {
       return res.status(400).send({ message: "Invalid request" });
