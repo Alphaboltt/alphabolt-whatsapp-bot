@@ -29,6 +29,10 @@ const createGroupData = async (groupJid, groupMetadata) => {
         isAntiBotOn: false,
         isAntiVirusOn: false,
         isAntiContactOn: false,
+        // Stage 5: goodbye text (set with -setgoodbye) and anti-delete.
+        // Both off / empty by default.
+        goodbye: "",
+        isAntiDeleteOn: false,
         newsSettings: { categories: [], rumours: true, breaking: true, maxPerHour: 10, quietFrom: 23, quietUntil: 7 },
         grpName: groupMetadata.subject,
         desc: groupMetadata.desc ? groupMetadata.desc.toString() : "",

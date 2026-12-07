@@ -12,8 +12,9 @@ import { escapeHtml } from "../notify/telegram.js";
 import { readFileEfficiently } from "../utils/file.js";
 import { getGroupMeta, setGroupMeta, delGroupMeta, checkRateLimit } from "../cache/redisCache.js";
 
-const prefix = process.env.PREFIX;
-import { isModeratorJid } from "../utils/roles.js"; // moderators come from MODERATORS only (see utils/roles.js)
+const envPrefix = process.env.PREFIX || "-";
+import { isModeratorJid, isSudoJid } from "../utils/roles.js"; // moderators come from MODERATORS only (see utils/roles.js)
+import { getBotPrefix, getBotMode, isAllowedInMode } from "../utils/botSettings.js";
 import getGroupAdmins from "../utils/groupAdmins.js";
 import { extractPhoneNumber, getPNFromLID, isLID } from "../utils/lid.js";
 import { createMembersData, getMemberData, member, migratePNToLID } from "../db/members.js";
@@ -38,6 +39,7 @@ import groupMetaStore from "../cache/groupMetaStore.js";
 import { saveChatMessage } from "../utils/chatLogger.js";
 import { getRankUp } from "../utils/ranks.js";
 import { enforceGroupProtection } from "../features/groupProtection.js";
+import { getLang, t } from "../utils/i18n.js";
 
 // Command status reactions: ⏳ while a command runs, ✅ when it finishes,
 // ❌ on error; the reaction is removed a few seconds later.
@@ -98,8 +100,17 @@ const getCommand = async (sock, msg, cache) => {
   if (!commandsLoaded) await commandsReadyPromise;
   const startTime = process.hrtime();
 
+  // Stage 5 i18n: the language resolved for this message. Declared here so
+  // the catch block below can still use it if dispatch fails midway.
+  let resolvedLang = "en";
+
   try {
     if (!sock || !sock.user) return;
+    // Stage 5: the command prefix is runtime-settable (-setprefix). Read
+    // the stored prefix (cached in memory, refreshed at most every 60 s),
+    // falling back to process.env.PREFIX and then "-". It is always one
+    // character, so the slicing below stays correct.
+    const prefix = await getBotPrefix().catch(() => envPrefix);
     // Groups with disappearing messages on deliver the real content wrapped in ephemeralMessage;
     // Baileys only unwraps it internally, so without this the type check below drops every message.
     if (msg.message?.ephemeralMessage?.message) msg.message = msg.message.ephemeralMessage.message;
@@ -258,7 +269,7 @@ const getCommand = async (sock, msg, cache) => {
         body = body.startsWith(prefix) ? body : prefix + body;
     }
 
-    if (body[1] == " ") body = body[0] + body.slice(2);
+    if (body[prefix.length] == " ") body = body[0] + body.slice(prefix.length + 1);
     // "-" alone, "--", "-_-", "- " etc. are plain chat, not commands: need a letter/digit right after the prefix
     const isCmd = body.startsWith(prefix) && /^[a-z0-9]/i.test(body.slice(prefix.length));
     const evv = body
@@ -266,7 +277,7 @@ const getCommand = async (sock, msg, cache) => {
       .split(/ +/)
       .slice(isCmd ? 1 : 0)
       .join(" ");
-    const command = body.slice(1).trim().split(/ +/).shift().toLowerCase();
+    const command = body.slice(prefix.length).trim().split(/ +/).shift().toLowerCase();
     const args = body.trim().split(/ +/).slice(1);
     //-------------------------------------------------------------------------------------------------------------//
     const isGroup = from.endsWith("@g.us");
@@ -276,7 +287,20 @@ const getCommand = async (sock, msg, cache) => {
     // so any remaining fromMe message was sent by the owner from their phone.
     const isOwner =
       myNumber.includes(senderJid) || myNumber.includes(senderJidAlt) || msg.key.fromMe === true;
+    // Stage 5 sudo: trusted helpers pass the owner gate, the same as the
+    // owner. Sudo grants no group-admin rights. Fail-open to false.
+    const isSudo = await isSudoJid(senderJid, senderJidAlt).catch(() => false);
+    const isOwnerOrSudo = isOwner || isSudo;
     if (!senderJid || !senderJid.includes("@")) return;
+
+    // Stage 5 i18n: resolve the language once per message (group setting
+    // first, then the sender's own). Fail-open to "en" on any error; a
+    // language failure must never break dispatch.
+    try {
+      resolvedLang = await getLang(from, senderJid);
+    } catch {
+      resolvedLang = "en";
+    }
 
     // Migrate the old @s.whatsapp.net member doc to the new @lid one, learned
     // from Baileys 7's participantAlt (group) / remoteJidAlt (dm) on this message.
@@ -729,6 +753,7 @@ const getCommand = async (sock, msg, cache) => {
       command,
       isGroup,
       senderJid,
+      lang: resolvedLang,
       groupMetadata,
       groupAdmins,
       isGroupAdmin,
@@ -737,7 +762,8 @@ const getCommand = async (sock, msg, cache) => {
       notifyOwner,
       updateName,
       updateId,
-      isOwner,
+      isOwner: isOwnerOrSudo,
+      isSudo,
       startTime,
       extendedMessageOriginal,
       cache,
@@ -760,7 +786,7 @@ const getCommand = async (sock, msg, cache) => {
       if (globallyDisabled.includes(command)) {
         return sendMessageWTyping(
           from,
-          { text: `🚫 This command is globally disabled.` },
+          { text: `🚫 ${t("common.globallyDisabled", resolvedLang)}` },
           { quoted: msg },
         );
       }
@@ -773,10 +799,7 @@ const getCommand = async (sock, msg, cache) => {
         !(command.startsWith("group") || command.startsWith("dev") || command === "toggle")
       ) {
         return sendMessageWTyping(from, {
-          text:
-            "```By default, bot is turned off in this group.\nAsk the Owner to activate.\n\nUse ```" +
-            prefix +
-            "dev",
+          text: "```" + t("common.botOff", resolvedLang, { prefix }) + "```",
         });
       }
       let blockCommandsInDB = groupData?.cmdBlocked ?? [];
@@ -784,11 +807,31 @@ const getCommand = async (sock, msg, cache) => {
         if (blockCommandsInDB.includes(command)) {
           return sendMessageWTyping(
             from,
-            { text: `Command blocked for this group.` },
+            { text: t("common.commandBlocked", resolvedLang) },
             { quoted: msg },
           );
         }
       }
+    }
+    // Stage 5 private mode: only the owner and sudo users may run
+    // commands. This runs after the globally-disabled, bot-off and
+    // per-group blocked checks above, so those still take precedence.
+    // Moderators pass the owner gate elsewhere, so they pass here too.
+    const botMode = await getBotMode().catch(() => "public");
+    const isModerator = await isModeratorJid(sock, senderJid, senderJidAlt).catch(() => false);
+    if (!isAllowedInMode(botMode, isOwnerOrSudo || isModerator)) {
+      return sendMessageWTyping(
+        from,
+        {
+          text: t(
+            "stage5.auto.modePrivateRefusal",
+            resolvedLang,
+            {},
+            "This bot is in private mode. Only the owner can use commands.",
+          ),
+        },
+        { quoted: msg },
+      );
     }
     // Track command usage for admin dashboard
     const { pushActivity, cmdUsage } = await import("../notify/adminEvents.js");
@@ -823,7 +866,7 @@ const getCommand = async (sock, msg, cache) => {
       } else {
         result = await sendMessageWTyping(
           from,
-          { text: "```❎ This command is only applicable in Groups!```" },
+          { text: "```❎ " + t("common.useInGroupOnly", resolvedLang) + "```" },
           { quoted: msg },
         );
       }
@@ -837,7 +880,7 @@ const getCommand = async (sock, msg, cache) => {
       if (!isGroup) {
         result = await sendMessageWTyping(
           from,
-          { text: "```❎ This command is only applicable in Groups!```" },
+          { text: "```❎ " + t("common.useInGroupOnly", resolvedLang) + "```" },
           { quoted: msg },
         );
       } else if (
@@ -849,7 +892,7 @@ const getCommand = async (sock, msg, cache) => {
       } else {
         result = await sendMessageWTyping(
           from,
-          { text: "```🤭 You are not an admin here.```" },
+          { text: "```🤭 " + t("common.onlyAdmin", resolvedLang) + "```" },
           { quoted: msg },
         );
       }
@@ -860,12 +903,12 @@ const getCommand = async (sock, msg, cache) => {
     } else if (commandsOwners[command]) {
       const t0 = Date.now();
       let result;
-      if (isOwner || (await isModeratorJid(sock, senderJid, senderJidAlt))) {
+      if (isOwnerOrSudo || (await isModeratorJid(sock, senderJid, senderJidAlt))) {
         result = await commandsOwners[command](sock, msg, from, args, msgInfoObj);
       } else {
         result = await sendMessageWTyping(
           from,
-          { text: "```🤭 You are not my owner.```" },
+          { text: "```🤭 " + t("common.onlyOwner", resolvedLang) + "```" },
           { quoted: msg },
         );
       }
@@ -905,7 +948,7 @@ const getCommand = async (sock, msg, cache) => {
       if (best && bestDist <= threshold) {
         return sendMessageWTyping(
           from,
-          { text: `Did you mean *${prefix}${best}*?` },
+          { text: t("common.didYouMean", resolvedLang, { command: `${prefix}${best}` }) },
           { quoted: msg },
         );
       }
@@ -934,7 +977,7 @@ const getCommand = async (sock, msg, cache) => {
           .sendMessage(
             msg.key.remoteJid,
             {
-              text: "❌ Sorry, I encountered an error processing your message. Please try again.",
+              text: "❌ " + t("common.error", resolvedLang),
             },
             { quoted: msg },
           )

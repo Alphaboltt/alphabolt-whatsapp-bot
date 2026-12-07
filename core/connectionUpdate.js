@@ -1,6 +1,7 @@
 import { DisconnectReason } from "baileys";
 import { escapeHtml } from "../notify/telegram.js";
 import notifyOwner from "../notify/owner.js";
+import { maybeStartAlwaysOnline, stopAlwaysOnline } from "../features/automation.js";
 
 // Plain-English close reasons. Every entry says what happened and what the
 // owner should do next. The owner message shows this text, never a bare code.
@@ -53,6 +54,11 @@ const getConnectionUpdate = async (startSock, events, sock) => {
     const statusCode = error?.output?.statusCode;
     const errorMessage = error?.message || "";
 
+    // Stage 5 automation: the always-online timer stops on disconnect,
+    // so a reconnect can never leave a stale timer running.
+    try {
+      stopAlwaysOnline();
+    } catch {}
     console.log("Connection closed. Reason:", statusCode);
     console.log("Error details:", errorMessage);
 
@@ -107,6 +113,13 @@ const getConnectionUpdate = async (startSock, events, sock) => {
   } else if (connection === "open") {
     console.log("✅ Successfully connected to WhatsApp!");
     console.log("📱 Ready to receive and process messages");
+    // Stage 5 automation: when the always-online switch is ON, mark the
+    // bot available now and every 30 seconds (one timer, started once).
+    try {
+      await maybeStartAlwaysOnline(sock);
+    } catch (err) {
+      console.error("[alwaysOnline]", err.message);
+    }
     notifyOwner(
       null,
       `✅ <b>Bot Connected</b>\n` + `━━━━━━━━━━━━━━\n` + `📱 Successfully connected to WhatsApp.`,

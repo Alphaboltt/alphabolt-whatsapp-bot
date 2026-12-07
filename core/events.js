@@ -1,6 +1,14 @@
 import getConnectionUpdate from "./connectionUpdate.js";
 import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
+import { recordMessage, isDeleteProtocol, handleDeletedMessage } from "../features/antiDelete.js";
+import {
+  isAutomationOn,
+  handleStatusUpdate,
+  showTypingPresence,
+  extractMessageText,
+} from "../features/automation.js";
+import { getBotPrefix } from "../utils/botSettings.js";
 import { handleQuizAnswer } from "../features/footballQuiz.js";
 import { handleNigeriaQuizAnswer } from "../features/nigeriaQuiz.js";
 import { handleWordGameAnswer } from "../features/wordGame.js";
@@ -9,6 +17,7 @@ import { handleMostLikelyVote } from "../features/mostLikely.js";
 import { handleTriviaAnswer } from "../features/triviaGame.js";
 import { handleTicTacToeMove } from "../features/ticTacToe.js";
 import { handleWordChainMove } from "../features/wordChain.js";
+import { handleHangmanGuess } from "../features/hangman.js";
 import { handleLogoutConfirm } from "../commands/owner/logout.js";
 import { startLiveScores } from "../features/liveScores.js";
 import { startFootballNews } from "../features/footballNews.js";
@@ -50,11 +59,61 @@ const events = async (sock, startSock, cache) => {
       if (event["messages.upsert"]) {
         const { type, messages } = event["messages.upsert"];
         if (type === "notify") {
+          // Stage 5 automation + anti-delete, before dispatch. Each step is
+          // fail-open and never throws into the event loop.
+          // Status updates never reach the command dispatcher.
+          for (const msg of messages || []) {
+            try {
+              if (!msg) continue;
+              if (msg.key?.remoteJid === "status@broadcast") {
+                handleStatusUpdate(sock, msg).catch((err) =>
+                  console.error("[status]", err.message),
+                );
+                continue;
+              }
+              // A deleted message arrives as a REVOKE protocol message:
+              // re-post it in the same group when anti-delete is on, and
+              // never dispatch it as a command.
+              if (isDeleteProtocol(msg)) {
+                handleDeletedMessage(sock, msg).catch((err) =>
+                  console.error("[antiDelete]", err.message),
+                );
+                continue;
+              }
+              // Cache group messages in memory (text/captions only) so a
+              // later delete can be re-posted. Never persisted anywhere.
+              recordMessage(msg);
+              if (await isAutomationOn("autoread").catch(() => false)) {
+                sock.readMessages([msg.key]).catch(() => {});
+              }
+              // Typing / recording presence on incoming non-command
+              // messages only. Command messages already type via
+              // sendMessageWTyping, so they are skipped here.
+              const text = extractMessageText(msg).trim();
+              if (text) {
+                const prefix = await getBotPrefix().catch(() => "-");
+                const isCmd =
+                  text.startsWith(prefix) && /^[a-z0-9]/i.test(text.slice(prefix.length));
+                if (!isCmd) {
+                  if (await isAutomationOn("typing").catch(() => false)) {
+                    showTypingPresence(sock, msg.key.remoteJid, "composing");
+                  } else if (await isAutomationOn("record").catch(() => false)) {
+                    showTypingPresence(sock, msg.key.remoteJid, "recording");
+                  }
+                }
+              }
+            } catch (err) {
+              console.error("[stage5 events]", err.message);
+            }
+          }
+
           const validMessages = messages.filter(
             (msg) =>
               msg &&
               msg.message &&
               msg.key?.remoteJid &&
+              msg.key.remoteJid !== "status@broadcast" &&
+              !isDeleteProtocol(msg) &&
               // Self-bot mode: owner and bot share one number, so commands
               // arrive as fromMe. They must not be filtered out here.
               Object.keys(msg.message).length > 0,
@@ -63,45 +122,39 @@ const events = async (sock, startSock, cache) => {
           // Auto contact saving (DMs only, fire-and-forget)
           for (const msg of validMessages) {
             handleContactSaverDM(sock, msg).catch((err) =>
-              console.error("[contactSaver]", err.message)
+              console.error("[contactSaver]", err.message),
             );
             // Football quiz answers (groups only, fire-and-forget)
             handleQuizAnswer(sock, msg).catch((err) =>
-              console.error("[footballQuiz]", err.message)
+              console.error("[footballQuiz]", err.message),
             );
             // Nigeria quiz answers (groups only, fire-and-forget)
             handleNigeriaQuizAnswer(sock, msg).catch((err) =>
-              console.error("[nigeriaQuiz]", err.message)
+              console.error("[nigeriaQuiz]", err.message),
             );
             // Word game answers (groups only, fire-and-forget)
             handleWordGameAnswer(sock, msg).catch((err) =>
-              console.error("[wordGame]", err.message)
+              console.error("[wordGame]", err.message),
             );
             // Who Am I guesses (groups only, fire-and-forget)
-            handleWhoAmIAnswer(sock, msg).catch((err) =>
-              console.error("[whoAmI]", err.message)
-            );
+            handleWhoAmIAnswer(sock, msg).catch((err) => console.error("[whoAmI]", err.message));
             // Most Likely To votes (groups only, fire-and-forget)
             handleMostLikelyVote(sock, msg).catch((err) =>
-              console.error("[mostLikely]", err.message)
+              console.error("[mostLikely]", err.message),
             );
             // Trivia answers (groups only, fire-and-forget; Queen-Riam merge Phase 1)
-            handleTriviaAnswer(sock, msg).catch((err) =>
-              console.error("[trivia]", err.message)
-            );
+            handleTriviaAnswer(sock, msg).catch((err) => console.error("[trivia]", err.message));
             // Tic-tac-toe moves (groups only, fire-and-forget; Queen-Riam merge Phase 1)
-            handleTicTacToeMove(sock, msg).catch((err) =>
-              console.error("[ttt]", err.message)
-            );
+            handleTicTacToeMove(sock, msg).catch((err) => console.error("[ttt]", err.message));
             // Word Chain moves (groups only, fire-and-forget; Queen-Riam merge Phase 1)
             handleWordChainMove(sock, msg).catch((err) =>
-              console.error("[wordChain]", err.message)
+              console.error("[wordChain]", err.message),
             );
+            // Hangman guesses (groups only, fire-and-forget; Stage 5)
+            handleHangmanGuess(sock, msg).catch((err) => console.error("[hangman]", err.message));
             // Owner "yes"/"no" reply confirming -logout (fire-and-forget;
             // Stage 3: only consumes the message while a logout is pending)
-            handleLogoutConfirm(sock, msg).catch((err) =>
-              console.error("[logout]", err.message)
-            );
+            handleLogoutConfirm(sock, msg).catch((err) => console.error("[logout]", err.message));
           }
 
           await Promise.all(
@@ -112,6 +165,25 @@ const events = async (sock, startSock, cache) => {
               }),
             ),
           );
+        }
+      }
+
+      // A delete can also arrive as a messages.update carrying a REVOKE
+      // protocol message for a message that was already delivered.
+      if (event["messages.update"]) {
+        for (const update of event["messages.update"] || []) {
+          try {
+            const proto =
+              update?.update?.message?.protocolMessage || update?.message?.protocolMessage;
+            if (proto && (proto.type === 0 || proto.type === "REVOKE")) {
+              await handleDeletedMessage(sock, {
+                key: update.key,
+                message: { protocolMessage: proto },
+              }).catch((err) => console.error("[antiDelete]", err.message));
+            }
+          } catch (err) {
+            console.error("[antiDelete update]", err.message);
+          }
         }
       }
 

@@ -7,6 +7,7 @@ import { extractPhoneNumber } from "../../utils/lid.js";
 import { getChatMessages, formatChatLines } from "../../utils/chatLogger.js";
 
 import { askLLM } from "../../utils/chat.js";
+import { normalizeAiProvider, getGlobalAiProvider } from "../../utils/aiProvider.js";
 import { isDmChatbotEnabled } from "../../features/dmChatbot.js";
 import { member } from "../../db/members.js";
 import { textToVoiceNote } from "../../features/boltVoice.js";
@@ -18,11 +19,44 @@ import { buildPredictions, buildPlayerProps } from "../../features/betPredict.js
 const PREDICTION_RE =
   /\b(bet|betting|predict|prediction|predictions|odds|shots? on target|most shots|anytime scorer|btts|over 2\.5|under 2\.5|who will win|who go win|correct score|accumulator|acca|booking code|player props|props)\b/i;
 const KNOWN_TEAMS = [
-  "arsenal", "chelsea", "liverpool", "manchester united", "man united", "man city", "manchester city",
-  "tottenham", "spurs", "newcastle", "aston villa", "west ham", "everton", "leeds", "brighton",
-  "real madrid", "barcelona", "barca", "atletico", "sevilla", "valencia", "villarreal",
-  "inter", "milan", "juventus", "napoli", "roma", "lazio", "atalanta",
-  "bayern", "dortmund", "leipzig", "leverkusen", "psg", "paris", "marseille", "monaco", "lille",
+  "arsenal",
+  "chelsea",
+  "liverpool",
+  "manchester united",
+  "man united",
+  "man city",
+  "manchester city",
+  "tottenham",
+  "spurs",
+  "newcastle",
+  "aston villa",
+  "west ham",
+  "everton",
+  "leeds",
+  "brighton",
+  "real madrid",
+  "barcelona",
+  "barca",
+  "atletico",
+  "sevilla",
+  "valencia",
+  "villarreal",
+  "inter",
+  "milan",
+  "juventus",
+  "napoli",
+  "roma",
+  "lazio",
+  "atalanta",
+  "bayern",
+  "dortmund",
+  "leipzig",
+  "leverkusen",
+  "psg",
+  "paris",
+  "marseille",
+  "monaco",
+  "lille",
 ];
 const predictionContext = async (prompt) => {
   if (!PREDICTION_RE.test(prompt)) return "";
@@ -64,9 +98,7 @@ const extractMemberFacts = async (senderJid, text) => {
     if (m) facts[key] = m[1].trim().replace(/\s+/g, " ");
   }
   if (Object.keys(facts).length) {
-    await member
-      .updateOne({ _id: senderJid }, { $set: { boltFacts: facts } })
-      .catch(() => {});
+    await member.updateOne({ _id: senderJid }, { $set: { boltFacts: facts } }).catch(() => {});
   }
   return facts;
 };
@@ -255,6 +287,12 @@ Is Admin: ${groupAdmins?.includes(senderJid) ? "Yes" : "No"}
   }
 
   try {
+    // AI provider for this chat (Stage 5, -aiprov): the group's own
+    // setting when one exists, else the global default (DMs always use
+    // the global default). "auto" keeps the old behaviour.
+    const aiProvider = isGroup
+      ? normalizeAiProvider(data?.aiProvider)
+      : await getGlobalAiProvider().catch(() => "auto");
     // Local LLM first, Gemini fallback (see utils/chat.js)
     const text = await askLLM(
       [
@@ -262,7 +300,7 @@ Is Admin: ${groupAdmins?.includes(senderJid) ? "Yes" : "No"}
         ...conversationHistory,
         { role: "user", content: fullPrompt },
       ],
-      { maxTokens: MAX_OUTPUT_TOKENS },
+      { maxTokens: MAX_OUTPUT_TOKENS, provider: aiProvider },
     );
 
     if (!text?.trim()) {

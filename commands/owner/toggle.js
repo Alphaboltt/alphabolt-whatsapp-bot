@@ -19,6 +19,7 @@ const FEATURES = {
   antibot: ["isAntiBotOn", "Anti-bot (messages sent by other bots)"],
   antivirus: ["isAntiVirusOn", "Anti-virus (dangerous files: .apk, .exe, .bat, ...)"],
   anticontact: ["isAntiContactOn", "Anti-contact (shared contacts)"],
+  antidelete: ["isAntiDeleteOn", "Anti-delete (re-post deleted messages in this group)"],
 };
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
@@ -59,7 +60,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
 export default () => ({
   cmd: ["toggle", "features"],
-  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore, news, antispam, antimedia, antiimage, antivideo, antiaudio, antisticker, antibot, antivirus, anticontact).",
+  desc: "See or switch this group's features (bot, bolt, img, autosticker, ranknotif, only91, livescore, news, antispam, antimedia, antiimage, antivideo, antiaudio, antisticker, antibot, antivirus, anticontact, antidelete).",
   usage: "toggle | toggle <feature> on|off",
   handler,
 });

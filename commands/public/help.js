@@ -4,6 +4,7 @@ dotenv.config();
 import { cmdToText } from "../../utils/commandLoader.js";
 import { SECTION_META, SECTION_ORDER } from "../../utils/sections.js";
 import { askHeavy } from "../../utils/chat.js";
+import { t } from "../../utils/i18n.js";
 
 const more = String.fromCharCode(8206);
 const readMore = more.repeat(4001);
@@ -51,6 +52,9 @@ const findCommands = async (question, all) => {
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   let { isGroup, sendMessageWTyping, isOwner } = msgInfoObj;
+  // Stage 5 i18n: the dispatcher resolves this once per message; "en"
+  // when the caller did not (older call paths, tests).
+  const lang = msgInfoObj.lang || "en";
   let prefix = process.env.PREFIX;
 
   const { publicCommands, groupCommands, adminCommands, ownerCommands, directCommands } =
@@ -69,12 +73,12 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       if (!picks.length) {
         return sendMessageWTyping(
           from,
-          { text: `❌ No command found: *${query}*` },
+          { text: `❌ ${t("help.noCommandFound", lang, { query: `*${query}*` })}` },
           { quoted: msg },
         );
       }
       const text =
-        `🔎 *Try these:*\n` +
+        `🔎 *${t("help.tryThese", lang)}*\n` +
         `━━━━━━━━━━━━━━━━━━\n` +
         picks
           .map(
@@ -90,10 +94,12 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       .join("  |  ");
     const text =
       `╭─❖ *📖 ${prefix}${found.cmd[0]}*\n` +
-      `│ *Description:* ${found.desc}\n` +
-      `│ *Usage:* \`${prefix}${found.usage}\`` +
-      (found.section ? `\n│ *Section:* ${SECTION_META[found.section] || found.section}` : "") +
-      (aliases ? `\n│ *Aliases:* ${aliases}` : "") +
+      `│ *${t("help.description", lang)}* ${found.desc}\n` +
+      `│ *${t("help.usage", lang)}* \`${prefix}${found.usage}\`` +
+      (found.section
+        ? `\n│ *${t("help.section", lang)}* ${SECTION_META[found.section] || found.section}`
+        : "") +
+      (aliases ? `\n│ *${t("help.aliases", lang)}* ${aliases}` : "") +
       `\n╰─❖`;
     return sendMessageWTyping(from, { text }, { quoted: msg });
   }
@@ -118,15 +124,15 @@ ${list.map(line).join("\n\n")}
 `
       : "";
   const otherMenus =
-    `\n╭───「 📂 OTHER MENUS 」\n` +
+    `\n╭───「 📂 ${t("menu.otherMenus", lang)} 」\n` +
     `│ ➸ *${prefix}menugame*\n\n` +
     `│ ➸ *${prefix}menugroup*\n\n` +
     `│ ➸ *${prefix}admin*\n\n` +
     `│ ➸ *${prefix}owner*\n` +
     `╰\n`;
   const footer = `
-💡 *${prefix}help <command>* for details
-❤️ Support: buymeamalt.com/@alphabolt
+💡 *${t("menu.helpHint", lang, { prefix })}*
+❤️ ${t("menu.support", lang)} buymeamalt.com/@alphabolt
 ⚡ *Alphabolt Bot*`;
 
   // Commands grouped by section (Queen-Riam menu sections, Phase 1).
@@ -139,16 +145,16 @@ ${list.map(line).join("\n\n")}
     );
   const sectionBlocks = (list) =>
     bySection(list)
-      .map(([s, cmds]) => section(SECTION_META[s] || s.toUpperCase(), cmds))
+      .map(([s, cmds]) => section(t(`menu.sections.${s}`, lang, {}, SECTION_META[s] || s.toUpperCase()), cmds))
       .join("");
 
   const totalGroup = allCommands.length;
   const header = (total) =>
-    `⚡ *A L P H A B O L T  B O T* ⚡\n` +
+    `⚡ *${t("menu.title", lang)}* ⚡\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `👋 Hello, *${userName}*!\n` +
-    `🔧 Prefix: *${prefix}*\n` +
-    `📦 Total commands: *${total}*\n` +
+    `👋 ${t("menu.hello", lang, { name: userName })}\n` +
+    `🔧 ${t("menu.prefix", lang)} *${prefix}*\n` +
+    `📦 ${t("menu.totalCommands", lang)} *${total}*\n` +
     `━━━━━━━━━━━━━━━━━━\n`;
 
   const help = header(totalGroup) + readMore + otherMenus + sectionBlocks(visible) + footer;

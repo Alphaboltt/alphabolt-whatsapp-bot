@@ -65,7 +65,13 @@ const hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOO
  * x-goog-api-key header: new-style AQ. keys hang on the OpenAI-compatible
  * endpoint. Throws when no Gemini key is configured.
  */
-export async function askVision({ system, text, imageBase64, mime = "image/png", maxTokens = 250 }) {
+export async function askVision({
+  system,
+  text,
+  imageBase64,
+  mime = "image/png",
+  maxTokens = 250,
+}) {
   const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
   const start = Date.now();
@@ -78,10 +84,7 @@ export async function askVision({ system, text, imageBase64, mime = "image/png",
         systemInstruction: { parts: [{ text: system }] },
         contents: [
           {
-            parts: [
-              { text },
-              { inlineData: { mimeType: mime, data: imageBase64 } },
-            ],
+            parts: [{ text }, { inlineData: { mimeType: mime, data: imageBase64 } }],
           },
         ],
         generationConfig: { maxOutputTokens: maxTokens },
@@ -91,7 +94,10 @@ export async function askVision({ system, text, imageBase64, mime = "image/png",
   );
   if (!res.ok) throw new Error(`gemini vision HTTP ${res.status}`);
   const data = await res.json();
-  const out = data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim();
+  const out = data.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text || "")
+    .join("")
+    .trim();
   if (!out) throw new Error("gemini vision returned an empty reply");
   console.log(`[askVision] gemini/${GEMINI_MODEL} ${Date.now() - start}ms`);
   return out;
@@ -114,7 +120,14 @@ export async function askVisionFallback({ system, text, imageBase64, maxTokens =
     },
   ];
   const start = Date.now();
-  const out = await complete(POLLINATIONS_URL, POLLINATIONS_MODEL, messages, maxTokens, null, 45000);
+  const out = await complete(
+    POLLINATIONS_URL,
+    POLLINATIONS_MODEL,
+    messages,
+    maxTokens,
+    null,
+    45000,
+  );
   console.log(`[askVision] pollinations fallback ${Date.now() - start}ms`);
   return out;
 }
@@ -138,7 +151,9 @@ async function askPollinations(messages, maxTokens, reason) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const text = await complete(POLLINATIONS_URL, POLLINATIONS_MODEL, messages, capped);
-      console.log(`[askLLM] pollinations/${POLLINATIONS_MODEL} (${reason}) ${Date.now() - start}ms`);
+      console.log(
+        `[askLLM] pollinations/${POLLINATIONS_MODEL} (${reason}) ${Date.now() - start}ms`,
+      );
       return text;
     } catch (err) {
       lastErr = err;
@@ -149,21 +164,29 @@ async function askPollinations(messages, maxTokens, reason) {
   throw lastErr;
 }
 
-// Cloud chain: Groq, then Gemini (each when its key is configured), then the
-// free no-key Pollinations fallback.
-async function askCloud(messages, maxTokens, reason) {
-  if (hasGroqKey()) {
-    try {
-      return await askGroq(messages, maxTokens, reason);
-    } catch (err) {
-      console.warn(`[askLLM] groq failed: ${err.message}`);
+// Cloud chain: the provider order for one askLLM call.
+//   auto   — Gemini first, Groq fallback, free Pollinations last.
+//   gemini — Gemini first only (Groq is skipped), Pollinations last.
+//   groq   — Groq first only (Gemini is skipped), Pollinations last.
+// A provider is only tried when its key is configured; a missing key just
+// means that step is skipped, it is not an error.
+async function askCloud(messages, maxTokens, reason, provider = "auto") {
+  const order =
+    provider === "gemini" ? ["gemini"] : provider === "groq" ? ["groq"] : ["gemini", "groq"];
+  for (const name of order) {
+    if (name === "gemini" && hasGeminiKey()) {
+      try {
+        return await askGemini(messages, maxTokens, reason);
+      } catch (err) {
+        console.warn(`[askLLM] gemini failed: ${err.message}`);
+      }
     }
-  }
-  if (hasGeminiKey()) {
-    try {
-      return await askGemini(messages, maxTokens, reason);
-    } catch (err) {
-      console.warn(`[askLLM] gemini failed: ${err.message}`);
+    if (name === "groq" && hasGroqKey()) {
+      try {
+        return await askGroq(messages, maxTokens, reason);
+      } catch (err) {
+        console.warn(`[askLLM] groq failed: ${err.message}`);
+      }
     }
   }
   return askPollinations(messages, maxTokens, reason);
@@ -176,17 +199,25 @@ const localEnabled = () => !/^(false|0)$/i.test(process.env.USE_LOCAL_LLM?.trim(
  * USE_LOCAL_LLM=false sends everything to Gemini. Otherwise, prompts over MAX_LOCAL_CHARS (system message excluded) go straight to Gemini,
  * since the local model runs with a 2048-token context.
  * @param {{role: "system"|"user"|"assistant", content: string}[]} messages
- * @param {{maxTokens?: number}} [opts]
+ * @param {{maxTokens?: number, provider?: "auto"|"gemini"|"groq"}} [opts]
+ *   provider selects the cloud chain (see askCloud). "auto" (the default)
+ *   keeps the existing behaviour: local Ollama first, then the cloud chain.
+ *   An explicit "gemini" or "groq" skips Ollama entirely, so a group or
+ *   owner that set a provider with -aiprov actually gets that provider.
  * @returns {Promise<string>} reply text
  */
-export async function askLLM(messages, { maxTokens } = {}) {
+export async function askLLM(messages, { maxTokens, provider = "auto" } = {}) {
+  const normalizedProvider = ["auto", "gemini", "groq"].includes(provider) ? provider : "auto";
+  if (normalizedProvider === "gemini" || normalizedProvider === "groq") {
+    return askCloud(messages, maxTokens, `provider ${normalizedProvider}`, normalizedProvider);
+  }
   const chars = messages.reduce(
     (n, m) => (m.role === "system" ? n : n + (m.content?.length ?? 0)),
     0,
   );
-  if (!localEnabled()) return askCloud(messages, maxTokens, "USE_LOCAL_LLM=false");
+  if (!localEnabled()) return askCloud(messages, maxTokens, "USE_LOCAL_LLM=false", "auto");
   if (chars > MAX_LOCAL_CHARS) {
-    return askCloud(messages, maxTokens, `prompt ${chars} chars > ${MAX_LOCAL_CHARS}`);
+    return askCloud(messages, maxTokens, `prompt ${chars} chars > ${MAX_LOCAL_CHARS}`, "auto");
   }
 
   const start = Date.now();
@@ -196,7 +227,7 @@ export async function askLLM(messages, { maxTokens } = {}) {
     return text;
   } catch (err) {
     console.warn(`[askLLM] ollama failed after ${Date.now() - start}ms: ${err.message}`);
-    return askCloud(messages, maxTokens, "fallback");
+    return askCloud(messages, maxTokens, "fallback", "auto");
   }
 }
 

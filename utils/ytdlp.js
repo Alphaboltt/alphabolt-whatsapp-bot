@@ -56,6 +56,31 @@ export const parseYouTubeUrl = (input) => {
   }
 };
 
+// Same SSRF guard, other platforms (Stage 5 download commands). Only these
+// exact hosts reach yt-dlp; anything else (including lookalike domains and
+// internal addresses) is refused before yt-dlp ever sees it.
+export const SOCIAL_HOSTS = {
+  facebook: new Set(["facebook.com", "www.facebook.com", "fb.watch", "m.facebook.com"]),
+  tiktok: new Set(["tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"]),
+  pinterest: new Set(["pinterest.com", "www.pinterest.com", "pin.it"]),
+};
+
+export const parseAllowedUrl = (input, hosts) => {
+  try {
+    const u = new URL(input);
+    return (u.protocol === "https:" || u.protocol === "http:") &&
+      hosts.has(u.hostname.toLowerCase())
+      ? u.href
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const parseFacebookUrl = (input) => parseAllowedUrl(input, SOCIAL_HOSTS.facebook);
+export const parseTikTokUrl = (input) => parseAllowedUrl(input, SOCIAL_HOSTS.tiktok);
+export const parsePinterestUrl = (input) => parseAllowedUrl(input, SOCIAL_HOSTS.pinterest);
+
 // Applied to DOWNLOAD calls (not the info lookup): yt-dlp skips anything longer than 30 min / live,
 // and aborts files over 60 MB, before/while downloading instead of after.
 export const downloadLimits = { maxFilesize: "60M", matchFilter: "duration<=1800 & !is_live" };
@@ -82,6 +107,27 @@ if (import.meta.main) {
     "youtube.com/watch?v=1",
   ])
     assert.equal(parseYouTubeUrl(bad), null, bad);
+  for (const ok of [
+    "https://www.facebook.com/watch/?v=123",
+    "https://fb.watch/abc123/",
+    "https://m.facebook.com/watch/?v=123",
+    "https://www.tiktok.com/@user/video/123",
+    "https://vm.tiktok.com/abc123/",
+    "https://vt.tiktok.com/abc123/",
+    "https://www.pinterest.com/pin/123/",
+    "https://pin.it/abc123",
+  ])
+    assert.ok(parseFacebookUrl(ok) || parseTikTokUrl(ok) || parsePinterestUrl(ok), ok);
+  for (const bad of [
+    "https://facebook.com.evil.com/watch",
+    "https://tiktok.com@evil.com/video/1",
+    "https://pin.it.evil.com/abc",
+    "http://169.254.169.254/",
+    "http://localhost:8080/",
+    "https://instagram.com/reel/abc",
+    "ftp://www.tiktok.com/video/1",
+  ])
+    assert.equal(parseFacebookUrl(bad) || parseTikTokUrl(bad) || parsePinterestUrl(bad), null, bad);
   console.log("ytdlp url check ok");
   process.exit(0); // importing this file opens the Mongo client (cookie lookup), which would keep the process alive
 }

@@ -3,6 +3,7 @@ import notifyOwner from "../notify/owner.js";
 import { fake_quoted } from "../utils/fakeQuoted.js";
 import { getGroupData } from "../db/groupData.js";
 import { extractPhoneNumber, isPN, isLID, getPNFromLID } from "../utils/lid.js";
+import { getLang, t } from "../utils/i18n.js";
 import messageQueue from "../queue/messageQueue.js";
 import { delGroupMeta } from "../cache/redisCache.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -103,6 +104,41 @@ const getGroupEvent = async (sock, events, cache) => {
         `👤 <b>Joined:</b> ${addedNumbers}`,
     );
   } else {
+    // Stage 5 goodbye: when a member leaves or is removed and the group
+    // has a goodbye text set (-setgoodbye), send it with an @mention of
+    // the leaver. Promote/demote notices are unaffected.
+    if (events.action === "remove" && groupDataDB.goodbye) {
+      let lang = "en";
+      try {
+        lang = await getLang(jid, events.participants?.[0]?.id || events.participants?.[0]);
+      } catch {
+        lang = "en";
+      }
+      for (const member of events.participants) {
+        const memberJid = typeof member === "string" ? member : member.id;
+        const phoneNumber = getPhone(member);
+        await messageQueue
+          .enqueue(
+            jid,
+            () =>
+              sock.sendMessage(
+                jid,
+                {
+                  text:
+                    t("stage5.groups.goodbyeWord", lang, {}, "Goodbye") +
+                    " @" +
+                    phoneNumber +
+                    "\n\n" +
+                    groupDataDB.goodbye,
+                  mentions: memberJid ? [memberJid] : [],
+                },
+                { quoted: fake_quoted(events, "Goodbye from " + groupDataDB.grpName) },
+              ),
+            1,
+          )
+          .catch((e) => console.error("[goodbye]", e.message));
+      }
+    }
     const actionEmoji =
       events.action === "remove"
         ? "➖"

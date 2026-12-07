@@ -55,12 +55,14 @@ const bucketMaps = {
   owner: commandsOwners,
 };
 // Ground truth from the Stage 1 audit, confirmed by loading the bot once,
-// plus the Stage 3 logout command and the five Stage 4 plugin commands
+// plus the Stage 3 logout command, the five Stage 4 plugin commands
 // (install, reloadplugins, removeplugin in owner; plugins, plugininfo in
-// public): 118 command files, 242 distinct command/alias keys, zero
-// duplicates.
-const EXPECTED_FILES = { public: 26, members: 47, admins: 24, owner: 21 };
-const EXPECTED_KEYS = { public: 55, members: 108, admins: 39, owner: 40 };
+// public), the Stage 5 language command (language, lang in public), the
+// ten Stage 5 group/automation commands and the twenty-two Stage 5
+// feature commands:
+// 151 command files, 279 distinct command/alias keys, zero duplicates.
+const EXPECTED_FILES = { public: 28, members: 67, admins: 28, owner: 28 };
+const EXPECTED_KEYS = { public: 58, members: 131, admins: 43, owner: 47 };
 
 const countJsFiles = (dir) =>
   fs.readdirSync(path.join(repoRoot, dir)).filter((file) => file.endsWith(".js")).length;
@@ -89,7 +91,7 @@ const tallyCommandFiles = async () => {
 };
 
 describe("command loader", () => {
-  test("all 118 command files load without error", async () => {
+  test("all 151 command files load without error", async () => {
     await commandsReadyPromise;
     for (const [bucket, dir] of Object.entries(bucketDirs)) {
       expect(countJsFiles(dir)).toBe(EXPECTED_FILES[bucket]);
@@ -111,15 +113,15 @@ describe("command loader", () => {
   test("no duplicate command or alias registration", async () => {
     await commandsReadyPromise;
     const { files, distinct, duplicates } = await tallyCommandFiles();
-    expect(files).toBe(118);
+    expect(files).toBe(151);
     expect(duplicates).toEqual([]);
-    expect(distinct).toBe(242);
+    expect(distinct).toBe(279);
     const loaderTotal =
       Object.keys(commandsPublic).length +
       Object.keys(commandsMembers).length +
       Object.keys(commandsAdmins).length +
       Object.keys(commandsOwners).length;
-    expect(loaderTotal).toBe(242);
+    expect(loaderTotal).toBe(279);
     expect(distinct).toBe(loaderTotal);
   });
 
@@ -134,7 +136,7 @@ describe("command loader", () => {
       ...menus.adminCommands,
       ...menus.ownerCommands,
     ];
-    expect(all.length).toBe(118);
+    expect(all.length).toBe(151);
     for (const entry of all) {
       expect(Array.isArray(entry.cmd)).toBe(true);
       expect(entry.cmd.length).toBeGreaterThan(0);
@@ -173,6 +175,24 @@ describe("command loader", () => {
     });
     expect(commandRegistry.lookup("remove").bucket).toBe("admins");
   });
+
+  test("Stage 5 language command appears in the help menu, in the public bucket", async () => {
+    const menus = await cmdToText();
+    const entry = menus.publicCommands.find((e) => e.cmd.includes("language"));
+    expect(entry, "language should be in the public help menu").toBeDefined();
+    expect(entry.cmd).toEqual(expect.arrayContaining(["language", "lang"]));
+    expect(entry.section).toBe("tools");
+    expect(typeof entry.desc).toBe("string");
+    expect(typeof entry.usage).toBe("string");
+    expect(commandRegistry.lookup("language")).toEqual({
+      bucket: "public",
+      handler: commandsPublic.language,
+    });
+    expect(commandRegistry.lookup("lang")).toEqual({
+      bucket: "public",
+      handler: commandsPublic.language,
+    });
+  });
 });
 
 describe("registry matches loader maps", () => {
@@ -185,7 +205,7 @@ describe("registry matches loader maps", () => {
       }
       expect(commandRegistry.count(bucket)).toBe(Object.keys(map).length);
     }
-    expect(commandRegistry.count()).toBe(242);
+    expect(commandRegistry.count()).toBe(279);
     // The loader exports the registry's own live objects, so a later
     // registration is visible to the dispatcher without a reload.
     expect(commandsPublic).toBe(commandRegistry.commands.public);
