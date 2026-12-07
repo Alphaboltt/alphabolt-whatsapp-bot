@@ -10,6 +10,7 @@ import messageQueue from "../queue/messageQueue.js";
 import { pushActivity, getLogs, getActivity } from "../notify/adminEvents.js";
 import { getCommandStats } from "../db/cmdStats.js";
 import { getCookiesContent, saveCookies } from "../functions/cookieManager.js";
+import { buildSessionIdFromDocs } from "../utils/sessionBundle.js";
 import {
   checkAdminPassword,
   loginBlocked,
@@ -405,6 +406,28 @@ router.post("/api/admin/request-pair", requireAdmin, async (req, res) => {
     const code = await sock.requestPairingCode(clean);
     res.json({ ok: true, code });
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── API: Export session ID (admin dashboard - requires auth) ───────────────
+// Builds the ALPHABOLT~ session string from the live session in MongoDB so
+// the owner can paste it into another deploy as SESSION_ID. Read-only: it
+// never modifies, clears or re-pairs the session, and the string is never
+// logged. The response is not cached.
+router.get("/api/admin/session-id", requireAdmin, async (req, res) => {
+  try {
+    const authCollection = mdClient.db("MyBotDataDB").collection("AuthState");
+    const docs = await authCollection.find({}).toArray();
+    const sessionId = buildSessionIdFromDocs(docs);
+    const keyCount = docs.filter((d) => d?._id !== "creds").length;
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, sessionId, keyCount });
+  } catch (err) {
+    if (err.message === "bad session bundle")
+      return res
+        .status(400)
+        .json({ error: "Bot is not paired yet. Pair it first, then try again." });
     res.status(500).json({ error: err.message });
   }
 });

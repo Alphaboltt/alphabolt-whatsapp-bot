@@ -4,6 +4,7 @@ import {
   fmtUptime,
   fmtBytes,
   requestPair,
+  getSessionId,
   clearAuth,
   logoutBot,
   reconnectBot,
@@ -16,6 +17,7 @@ import {
   ErrorBox,
   ErrorState,
   Input,
+  Textarea,
   Loading,
   PageHeader,
   ProgressBar,
@@ -161,6 +163,12 @@ export default function Health() {
   const [pairCode, setPairCode] = useState('');
   const [pairErr, setPairErr] = useState('');
 
+  // Session ID export
+  const [sessionId, setSessionId] = useState('');
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [sessionErr, setSessionErr] = useState('');
+  const [sessionKeyCount, setSessionKeyCount] = useState(0);
+
   // Reconnect state — show a live "waiting for QR" hint while reconnecting
   const [reconnecting, setReconnecting] = useState(false);
 
@@ -252,6 +260,31 @@ export default function Health() {
     } finally {
       setPairLoading(false);
     }
+  }
+
+  async function handleGetSessionId() {
+    setSessionErr('');
+    setSessionId('');
+    setSessionLoading(true);
+    try {
+      const r = await getSessionId();
+      setSessionId(r.sessionId);
+      setSessionKeyCount(r.keyCount || 0);
+      toast('Session ID ready. Copy it now and keep it private.');
+    } catch (err) {
+      setSessionErr(err.message);
+    } finally {
+      setSessionLoading(false);
+    }
+  }
+
+  function downloadSessionId() {
+    const blob = new Blob([sessionId], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'alphabolt-session.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
   }
 
   if (loading) return <Loading />;
@@ -414,7 +447,55 @@ export default function Health() {
 
         <Divider />
 
-        {/* 3. Logout bot */}
+        {/* 3. Session ID export */}
+        <div>
+          <p className='text-[0.88rem] font-semibold mb-1'>🔑 Session Pairing: Get Session ID</p>
+          <Hint>
+            Builds the session ID string from the live session in the database, so you can paste
+            it into another deploy as SESSION_ID. Read-only: it does not change, clear or re-pair
+            this bot.
+          </Hint>
+          <div className='flex flex-wrap gap-2 mt-2.5'>
+            <Btn onClick={handleGetSessionId} disabled={sessionLoading}>
+              {sessionLoading ? (
+                <>
+                  <Spinner size='size-3.5' />
+                  Building…
+                </>
+              ) : (
+                'Get Session ID'
+              )}
+            </Btn>
+          </div>
+          {sessionErr && <ErrorBox className='mt-2.5'>{sessionErr}</ErrorBox>}
+          {sessionId && (
+            <div className='mt-2.5'>
+              <Textarea readOnly value={sessionId} rows={4} className='font-mono text-xs' />
+              <div className='flex flex-wrap gap-2 mt-2'>
+                <Btn
+                  variant='ghost'
+                  onClick={() => {
+                    navigator.clipboard.writeText(sessionId);
+                    toast('Copied!');
+                  }}
+                >
+                  Copy
+                </Btn>
+                <Btn variant='ghost' onClick={downloadSessionId}>
+                  Download session.txt
+                </Btn>
+              </div>
+              <p className='text-[0.7rem] text-muted mt-2'>
+                {sessionKeyCount} keys packed. Treat this like a password. Never share it. Anyone
+                holding it can act as this WhatsApp number.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <Divider />
+
+        {/* 4. Logout bot */}
         <DangerAction
           label='Logout Bot'
           confirmLabel='Confirm Logout'
@@ -427,7 +508,7 @@ export default function Health() {
 
         <Divider />
 
-        {/* 4. Clear auth */}
+        {/* 5. Clear auth */}
         <DangerAction
           label='Clear Auth Database'
           confirmLabel='Confirm Clear'
@@ -439,7 +520,7 @@ export default function Health() {
 
         <Divider />
 
-        {/* 5. Restart process */}
+        {/* 6. Restart process */}
         <ActionRow
           title='⚡ Restart Process'
           action={

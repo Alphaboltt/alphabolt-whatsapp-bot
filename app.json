@@ -9,8 +9,20 @@
       "description": "The WhatsApp number the bot runs on, country code + digits, no +. Example: 2348012345678",
       "required": true
     },
+    "CONTACT_SAVER_ENABLED": {
+      "description": "Set true to auto-save new DM senders to Google Contacts. Optional.",
+      "required": false
+    },
+    "CONTACT_TAG": {
+      "description": "Tag appended to auto-saved contact names, e.g. SPM saves 'Name (SPM)'. Optional.",
+      "required": false
+    },
     "GENIUS_ACCESS_SECRET": {
       "description": "Genius token for the lyric command. Optional.",
+      "required": false
+    },
+    "GOOGLE_ALLOWED_EMAILS": {
+      "description": "Emails allowed to sign in to the dashboard with Google, comma-separated. Optional.",
       "required": false
     },
     "GOOGLE_API_KEY": {
@@ -58,9 +70,21 @@
       "description": "remove.bg API key for the removebg command. Optional.",
       "required": false
     },
+    "SEARCH_ENGINE_KEY": {
+      "description": "Search API key for the image search command. Optional.",
+      "required": false
+    },
     "SESSION_SECRET": {
       "description": "Random secret that signs dashboard logins. Click Generate, or leave blank and the bot generates one itself.",
       "generator": "secret",
+      "required": false
+    },
+    "TELEGRAM_BOT_TOKEN": {
+      "description": "Telegram bot token for notifications. Optional.",
+      "required": false
+    },
+    "TELEGRAM_CHAT_ID": {
+      "description": "Telegram chat ID for notifications. Optional.",
       "required": false
     },
     "TWITTER_BEARER_TOKEN": {

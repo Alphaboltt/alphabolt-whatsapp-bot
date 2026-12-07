@@ -56,6 +56,9 @@ export const broadcast = (message, targetJids) =>
 // Pairing code login
 export const requestPair = (phoneNumber) => api.post('/api/admin/request-pair', { phoneNumber });
 
+// Session ID export (builds the ALPHABOLT~ string from the live session)
+export const getSessionId = () => api.get('/api/admin/session-id');
+
 // Clear WhatsApp auth (forces re-login)
 export const clearAuth = () => api.post('/api/admin/clear-auth');
 

@@ -117,13 +117,39 @@ Prefer doing it manually?
 
 [![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
 
-The button opens Heroku with every variable pre-listed. Fill in the required ones, deploy, then open the app URL and pair your number. Heroku builds from the `Dockerfile` via `heroku.yml`, so nothing else to configure.
+The button opens Heroku with every variable pre-listed. Fill in the required ones, deploy, then open the app URL and pair your number. Heroku builds from the `Dockerfile` via `heroku.yml`, so nothing else to configure. Note that Heroku has no free plan: a new deploy needs a paid dyno (Eco starts at $5 a month) and a verified account with a card on file.
 
 ### Render
 
-1. On [Render](https://render.com): **New → Blueprint** → connect this repo. `render.yaml` sets everything up (Docker service, `/health` check, generated `SESSION_SECRET`).
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
+
+1. Click the button (or on [Render](https://render.com): **New → Blueprint** → connect this repo). `render.yaml` sets everything up (Docker service, `/health` check, generated `SESSION_SECRET`).
 2. Fill in the secret variables when asked, deploy, then pair your number from the app URL.
 3. Use an instance that does not sleep; free web services that spin down will drop the WhatsApp connection.
+
+### Koyeb
+
+[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&builder=dockerfile&repository=github.com/WealthFinanceT/alphabolt-whatsapp-bot&branch=main&name=alphabolt-whatsapp-bot&ports=8000%3Bhttp%3B%2F&env[MONGODB_KEY]=&env[MY_NUMBER]=&env[BOT_NUMBER]=&env[PREFIX]=-&env[ADMIN_PASSWORD]=&env[GROQ_API_KEY]=)
+
+Click the button, fill in the variables, and deploy. Koyeb builds from the `Dockerfile` in the repo, so nothing else to configure. Then open your app URL and pair your number (steps below). Pick an instance that stays awake; sleeping instances drop the WhatsApp connection.
+
+### Bot Hosting and Katabump (free panels)
+
+These two have no one-click button. They are panels where you create a server, upload the code, and start it by hand. The flow is the same on both:
+
+1. Create a free [MongoDB Atlas](https://www.mongodb.com/atlas) cluster and copy its connection string. Panels do not provide a database.
+2. Fork this repo (or download it as a zip from GitHub).
+3. Create your server:
+   - **Bot Hosting:** sign in at [bot-hosting.net](https://bot-hosting.net), create a new Node.js deployment, pick GitHub as the source, and import this repo. Set the runtime to Bun and the entry file to `index.js`.
+   - **Katabump:** sign in at [dashboard.katabump.com](https://dashboard.katabump.com), create a new Node.js server, then upload the repo zip (or connect your GitHub fork) and extract it. Set the start command to `node index.js`.
+4. Add your variables in the panel (same list as the table below). If the panel gives you a port, set `PORT` to it.
+5. Start the server, open the URL the panel gives you, and pair your number from the dashboard (steps below).
+6. After the first start, run the word game dictionary download in the panel console, or the word game will not work (same command as Quick Start step 3):
+   ```
+   curl -sL https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt | tr -d '\r' | awk 'length($0) >= 3 && length($0) <= 15 && $0 ~ /^[a-z]+$/' > features/wordlist.txt
+   ```
+
+Notes: the Bot Hosting free plan gives 256 MB of memory and needs a renewal click every 4 days, or the server stops. On Katabump the bot runs under plain Node.js, which works, but Bun is preferred where the panel offers it (the football news link shortener needs Bun, so news links stay long under Node.js).
 
 ### VPS with Docker (recommended for full control)
 
@@ -168,8 +194,9 @@ pm2 save && pm2 startup
 | `MY_NUMBER` | ✅ | Owner number(s), country code + digits, comma-separated |
 | `BOT_NUMBER` | ✅ | The number the bot runs on |
 | `PREFIX` | ✅ | Command prefix (default `-`) |
-| `SESSION_SECRET` | ✅ | Signs dashboard logins (any long random string) |
+| `SESSION_SECRET` | Auto-generated if blank | Signs dashboard logins (any long random string). The bot generates and saves one itself if you leave it blank. |
 | `ADMIN_PASSWORD` | ✅ | Dashboard password (used for pairing) |
+| `SESSION_ID` | Not read on startup yet | The dashboard can export your session as a `SESSION_ID` value, but the bot does not read it on a fresh deploy yet. Pair from the dashboard instead (see below). |
 | `GROQ_API_KEY` | Recommended | Free key from [console.groq.com](https://console.groq.com) for the AI chatbot |
 | `MODERATORS` | Optional | Extra moderator numbers |
 | `GOOGLE_REFRESH_TOKEN` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` | Optional | Auto contact saving to Google Contacts |

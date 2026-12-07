@@ -4,8 +4,62 @@ import mdClient from "../db/client.js";
 const FLUSH_INTERVAL_MS = 5000; // non-critical flush
 const MAX_BUFFER_SIZE = 500; // safety cap
 
+
+// ── SESSION_ID import (alphalogs.site/pair) ───────────────────────────────
+// If the bot has no session yet and SESSION_ID is set (ALPHABOLT~<base64>),
+// decode it into the AuthState collection once, then the bot connects with
+// it like a normally paired session. Never overwrites an existing session.
+// Remove SESSION_ID from the deploy env after the first successful boot.
+const importSessionId = async (collection) => {
+  const raw = process.env.SESSION_ID;
+  if (!raw) return;
+  if (!raw.startsWith("ALPHABOLT~")) {
+    console.log("⚠️ SESSION_ID set but not an ALPHABOLT~ value — ignoring.");
+    return;
+  }
+  try {
+    const existing = await collection.findOne({ _id: "creds" });
+    if (existing?.value) {
+      console.log("ℹ️ Session already exists — SESSION_ID ignored (remove it from env).");
+      return;
+    }
+    const bundle = JSON.parse(
+      Buffer.from(raw.slice("ALPHABOLT~".length), "base64url").toString("utf8"),
+    );
+    if (bundle?.v !== 1 || typeof bundle.creds !== "object" || !bundle.creds) {
+      throw new Error("bad session bundle");
+    }
+    const ops = [
+      {
+        updateOne: {
+          filter: { _id: "creds" },
+          update: { $set: { value: JSON.stringify(bundle.creds, BufferJSON.replacer) } },
+          upsert: true,
+        },
+      },
+    ];
+    let keyCount = 0;
+    for (const [key, value] of Object.entries(bundle.keys || {})) {
+      ops.push({
+        updateOne: {
+          filter: { _id: key },
+          update: { $set: { value: JSON.stringify(value, BufferJSON.replacer) } },
+          upsert: true,
+        },
+      });
+      keyCount++;
+    }
+    await collection.bulkWrite(ops, { ordered: false });
+    console.log(`✅ Imported SESSION_ID (creds + ${keyCount} keys). Remove SESSION_ID from env.`);
+  } catch (err) {
+    console.log("❌ SESSION_ID could not be imported:", err.message);
+  }
+};
+
 const useMongoDBAuthState = async () => {
   const collection = mdClient.db("MyBotDataDB").collection("AuthState");
+
+  await importSessionId(collection);
 
   // in-memory buffer for non-critical writes
   const buffer = new Map();

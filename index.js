@@ -211,7 +211,9 @@ app.set("view engine", "ejs");
 
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
-const port = process.env.PORT || 8000;
+// Cloud hosts set PORT. Bot-Hosting hands out SERVER_PORT instead, so
+// accept that too, or the dashboard would listen on the wrong port there.
+const port = process.env.PORT || process.env.SERVER_PORT || 8000;
 
 app.get("/", (_req, res) => {
   res.render("index");
