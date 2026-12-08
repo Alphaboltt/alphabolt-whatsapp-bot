@@ -332,7 +332,11 @@ Group games. Each game has its own help: `-quiz help`,
 Live football, news, and tables.
 
 - `-scores` (aliases `-livescore`, `-livescores`): today's matches
-  and live scores for the top 5 European leagues.
+  and live scores for all 8 leagues (EPL, La Liga, Serie A,
+  Bundesliga, Ligue 1, Champions League, Europa League, Saudi Pro
+  League).
+- `-fixtures` (alias `-fixture`): upcoming fixtures, next 3 days for
+  all 8 leagues, or `-fixtures epl` for one league (next 7 days).
 - `-fnews` (aliases `-footballnews`, `-footynews`): the latest
   football news.
 - `-news` (aliases `-categories`, `-cate`): news by category.
@@ -477,7 +481,7 @@ Usage: `-toggle <feature> on|off`. For example, `-toggle news on`.
 | `autosticker` | Auto sticker from images sent in the group. |
 | `ranknotif` | Rank up notifications. |
 | `only91` | Only +91 numbers can join. |
-| `livescore` | Live football score updates (top 5 European leagues). |
+| `livescore` | Live football score updates (8 leagues: EPL, La Liga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, Saudi Pro League). |
 | `news` | Automated football news (BBC, Sky, ESPN, Romano, Ornstein, and more). |
 | `antispam` | Anti spam. 8 or more messages in 10 seconds get deleted. |
 | `antimedia` | Anti media. All images, videos, audio, stickers, and files are blocked. |

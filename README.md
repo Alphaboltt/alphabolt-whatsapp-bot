@@ -10,7 +10,7 @@ full admin dashboard. It runs on your own WhatsApp number, from your own
 deployment. Alphabolt built it, owns it, and runs the live copy on his own
 number.
 
-154 command files, 282 command names including aliases. Send `-help` to
+155 command files, 284 command names including aliases. Send `-help` to
 the bot for the full list. The test suite checks these counts, so this
 number stays honest.
 

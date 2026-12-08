@@ -1,6 +1,8 @@
 // Live football score updates for groups (Alphabolt, 2026-12-03).
-// Watches Europe's top 5 leagues and posts kickoff / goal / red card / HT / FT
-// updates to every group that turned the feature on (-toggle livescore on).
+// Watches 8 leagues (EPL, La Liga, Serie A, Bundesliga, Ligue 1,
+// Champions League, Europa League, Saudi Pro League) and posts kickoff
+// / goal / red card / HT / FT updates to every group that turned the
+// feature on (-toggle livescore on).
 //
 // Data: Flashscore's public feed is the primary source (fastest updates,
 // polled every 30s); ESPN's public scoreboard runs alongside as enrichment
@@ -25,21 +27,37 @@ import {
 } from "./telegramGoals.js";
 
 const LEAGUES = [
-  { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
-  { code: "esp.1", name: "La Liga", flag: "🇪🇸" },
-  { code: "ita.1", name: "Serie A", flag: "🇮🇹" },
-  { code: "ger.1", name: "Bundesliga", flag: "🇩🇪" },
-  { code: "fra.1", name: "Ligue 1", flag: "🇫🇷" },
+  { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", keys: ["epl", "premier", "premierleague", "england", "eng", "pl"] },
+  { code: "esp.1", name: "La Liga", flag: "🇪🇸", keys: ["laliga", "spain", "esp", "la"] },
+  { code: "ita.1", name: "Serie A", flag: "🇮🇹", keys: ["seriea", "italy", "ita", "serie"] },
+  { code: "ger.1", name: "Bundesliga", flag: "🇩🇪", keys: ["bundesliga", "germany", "ger", "bundes"] },
+  { code: "fra.1", name: "Ligue 1", flag: "🇫🇷", keys: ["ligue1", "france", "fra", "ligue"] },
+  // Added 2026-12-08 (Alphabolt: fixtures for all his leagues, not just
+  // the top 5). ESPN slug for the Saudi Pro League is ksa.1, not sau.1
+  // (sau.1 400s: "Failed to get events endpoint", verified 2026-12-08).
+  { code: "uefa.champions", name: "Champions League", flag: "🏆", keys: ["ucl", "champions", "championsleague"] },
+  { code: "uefa.europa", name: "Europa League", flag: "🇪🇺", keys: ["europa", "uel", "europaleague"] },
+  { code: "ksa.1", name: "Saudi Pro League", flag: "🇸🇦", keys: ["saudi", "spl", "ksa", "saudipro"] },
 ];
 
-// Flashscore league header (ZA field) -> our league object
-const FS_LEAGUES = {
-  "ENGLAND: Premier League": LEAGUES[0],
-  "SPAIN: LaLiga": LEAGUES[1],
-  "ITALY: Serie A": LEAGUES[2],
-  "GERMANY: Bundesliga": LEAGUES[3],
-  "FRANCE: Ligue 1": LEAGUES[4],
-};
+// Flashscore league header (ZA field) -> our league object. Matched by
+// prefix: the header carries a phase suffix ("- League phase",
+// "- Play Offs") that changes through the season, and the UCL/Europa
+// headers are "EUROPE: ..." while the domestic ones are "COUNTRY: ...".
+// (Exact-match map broke on the UCL suffix, found 2026-12-08.)
+const FS_LEAGUE_PREFIXES = [
+  ["ENGLAND: Premier League", LEAGUES[0]],
+  ["SPAIN: LaLiga", LEAGUES[1]],
+  ["ITALY: Serie A", LEAGUES[2]],
+  ["GERMANY: Bundesliga", LEAGUES[3]],
+  ["FRANCE: Ligue 1", LEAGUES[4]],
+  ["EUROPE: Champions League", LEAGUES[5]],
+  ["EUROPE: Europa League", LEAGUES[6]],
+  ["SAUDI ARABIA: Saudi Professional League", LEAGUES[7]],
+];
+
+const leagueForFlashscoreHeader = (za) =>
+  FS_LEAGUE_PREFIXES.find(([prefix]) => (za || "").startsWith(prefix))?.[1] || null;
 
 const POLL_MS = 30_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -220,7 +238,7 @@ const fetchFlashscore = async () => {
   const matches = [];
   let league = null;
   for (const f of parseFsRecords(text)) {
-    if (f.ZA) league = FS_LEAGUES[f.ZA] || null;
+    if (f.ZA) league = leagueForFlashscoreHeader(f.ZA);
     if (!f.AA || !league) continue;
     const ab = f.AB || "1";
     const state = ab === "3" ? "post" : ab === "2" ? "in" : "pre";
@@ -746,6 +764,7 @@ const HIGHLIGHT_CHECK_MS = 5 * 60_000;
 // even if it means no link: a fake highlights video is worse than none.
 const OFFICIAL_LEAGUE_CHANNELS = [
   "premier league", "laliga", "serie a", "bundesliga", "ligue 1",
+  "champions league", "europa league", "saudi pro league",
 ];
 // Normalized team name -> extra acceptable official channel names.
 const CLUB_CHANNEL_ALIASES = {
@@ -776,6 +795,13 @@ const CLUB_CHANNEL_ALIASES = {
   "ssc napoli": ["napoli"],
   "as roma": ["roma"],
   "ss lazio": ["lazio"],
+  // Saudi Pro League clubs (added 2026-12-08): YouTube channels carry
+  // the "Saudi FC" suffix, e.g. "Al Hilal Saudi FC" -> "al hilal saudi".
+  "al hilal": ["al hilal saudi", "al hilal sfc"],
+  "al nassr": ["al nassr fc", "alnassr"],
+  "al ittihad": ["al ittihad fc", "ittihad fc"],
+  "al ahli": ["al ahli saudi", "al ahli saudi fc"],
+  "al qadsiah": ["al qadsiah fc"],
 };
 
 const stripChannelName = (name) =>
@@ -1312,7 +1338,7 @@ const startLiveScores = () => {
   setInterval(checkClips, CLIP_CHECK_MS).unref();
 };
 
-// On-demand text for the -scores command: today's top-5-league matches.
+// On-demand text for the -scores command: today's matches, all 8 leagues.
 // "Today" means the Africa/Lagos calendar day. ESPN's default scoreboard
 // uses a US day boundary and leaks tomorrow's fixtures into Nigerian
 // evenings (seen 2026-12-04), so matches are filtered by WAT kickoff
@@ -1374,13 +1400,94 @@ const getTodayScoresText = async () => {
     if (!leagueMatches.length) continue;
     sections.push(`${league.flag} *${league.name}*\n${leagueMatches.map(formatScoreLine).join("\n")}`);
   }
-  if (!sections.length) return "⚽ No top-5-league matches found for today.";
-  return `⚽ *Today's matches* (top 5 leagues)\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
+  if (!sections.length) return "⚽ No matches found for today in the 8 leagues.";
+  return `⚽ *Today's matches* (8 leagues)\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
+};
+
+// ---------- fixtures ----------
+// Upcoming fixtures for the next `days` WAT days, from ESPN's scoreboard
+// with a dates= param per day (Alphabolt, 2026-12-08: the bot only had
+// today's matches for the top 5 leagues; now every league he follows
+// has a fixtures list). Single-league calls default to 7 days; the
+// all-leagues call caps at 3 days so one reply never fires 50+ requests.
+// Days are capped at 7 either way. Only matches not yet kicked off are
+// listed, grouped by WAT day, then league, kickoff order within a day.
+const findLeagueByKey = (key) => {
+  const k = (key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return LEAGUES.find((l) => (l.keys || []).includes(k)) || null;
+};
+
+const watDayLabel = (ts) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(ts));
+
+const getFixturesText = async (leagueKey = "", days = 0) => {
+  const league = leagueKey ? findLeagueByKey(leagueKey) : null;
+  if (leagueKey && !league) {
+    return `⚽ I don't cover *${leagueKey}* for fixtures. Try one of: ${LEAGUES.map((l) => l.keys[0]).join(", ")}.`;
+  }
+  const leagues = league ? [league] : LEAGUES;
+  const wantDays = Math.min(Math.max(days || (league ? 7 : 3), 1), 7);
+  const nowMs = Date.now();
+  const dayKeys = [];
+  for (let d = 0; d < wantDays; d++) {
+    dayKeys.push(watDateKey(nowMs + d * 86400_000).replace(/-/g, ""));
+  }
+  const results = await Promise.allSettled(
+    leagues.flatMap((l) => dayKeys.map((dk) => fetchLeague(l, dk))),
+  );
+  const seen = new Set();
+  const matches = results
+    .flatMap((r) => (r.status === "fulfilled" ? r.value : []))
+    .filter((m) => {
+      if (!m || m.state !== "pre" || !m.kickoffTs) return false;
+      if (m.kickoffTs * 1000 < nowMs - 60_000) return false; // already kicked off
+      if (seen.has(m.id)) return false;
+      seen.add(m.id);
+      return true;
+    })
+    .sort((a, b) => (a.kickoffTs || 0) - (b.kickoffTs || 0));
+  if (!matches.length) {
+    return `📅 No ${league ? `${league.name} ` : ""}fixtures in the next ${wantDays} day${wantDays > 1 ? "s" : ""}.`;
+  }
+  const dayOrder = [];
+  const byDay = new Map();
+  for (const m of matches) {
+    const day = watDayLabel(m.kickoffTs * 1000);
+    if (!byDay.has(day)) {
+      byDay.set(day, []);
+      dayOrder.push(day);
+    }
+    byDay.get(day).push(m);
+  }
+  const title = league
+    ? `📅 *Fixtures — ${league.name}* (next ${wantDays} days)`
+    : `📅 *Fixtures* (next ${wantDays} days)`;
+  const sections = dayOrder.map((day) => {
+    const lines = [];
+    for (const l of leagues) {
+      const lm = byDay.get(day).filter((m) => m.league.code === l.code);
+      if (!lm.length) continue;
+      if (!league) lines.push(`${l.flag} *${l.name}*`);
+      for (const m of lm) {
+        lines.push(`🕐 ${formatKickoffWAT(m.date)}: ${m.home} vs ${m.away}`);
+      }
+    }
+    return `*${day}*\n${lines.join("\n")}`;
+  });
+  return `${title}\n━━━━━━━━━━━━━━━━\n${sections.join("\n\n")}`;
 };
 
 export {
   startLiveScores,
   getTodayScoresText,
+  getFixturesText,
+  findLeagueByKey,
+  LEAGUES,
   diffMatch,
   parseMatch,
   findHighlights,

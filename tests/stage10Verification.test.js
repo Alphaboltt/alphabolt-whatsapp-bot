@@ -36,17 +36,17 @@ function commandInventory() {
 }
 
 describe("stage 10 headline invariants", () => {
-  test("command inventory is 154 files, 282 keys, 0 duplicates", () => {
+  test("command inventory is 155 files, 284 keys, 0 duplicates", () => {
     const { files, keys, dups } = commandInventory();
-    expect(files.length).toBe(154);
-    expect(keys.size).toBe(282);
+    expect(files.length).toBe(155);
+    expect(keys.size).toBe(284);
     expect(dups).toEqual([]);
   });
 
   test("README states the same counts the code has", () => {
     const readme = read("README.md");
-    expect(readme).toContain("154 command files");
-    expect(readme).toContain("282");
+    expect(readme).toContain("155 command files");
+    expect(readme).toContain("284");
   });
 
   test("orphaned env vars are gone from example and deploy configs", () => {
