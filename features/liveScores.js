@@ -4,12 +4,15 @@
 // / goal / red card / HT / FT updates to every group that turned the
 // feature on (-toggle livescore on).
 //
-// Data: Flashscore's public feed is the primary source (fastest updates,
-// polled every 30s); ESPN's public scoreboard runs alongside as enrichment
-// (half-time flag, scorer fallback) and takes over any league Flashscore is
-// not listing, so no league ever goes dark. No keys needed for either.
-// Flashscore has no official API: if its feed token rotates or it blocks us,
-// the ESPN path keeps everything working (verified design, 2026-12-03).
+// Data: Flashscore's public feed ALONE drives the live notifications
+// (Alphabolt, 2026-12-08: "using flashscore alone as source to drop goal
+// yellow cards red card ht and ft notification"). Goals/cards/scorers come
+// from the incident feed (df_sui), HT from the main feed's break marker,
+// FT from the finished state. ESPN is no longer consulted for notifications
+// at all: no enrichment, no lag guard, no fallback. If Flashscore's feed
+// fails, that poll is skipped and notifications pause until it recovers.
+// ESPN's scoreboard is still used only by the on-demand -scores fallback
+// and -fixtures commands, which are not notifications.
 
 import fs from "fs";
 import path from "path";
@@ -70,9 +73,6 @@ const BROWSER_HEADERS = {
 
 // canonical match id -> last known state
 const state = new Map();
-// source id ("fs:<id>" / "espn:<id>") -> canonical id, learned when both
-// sources list the same match in one poll
-const alias = new Map();
 let started = false;
 let polling = false;
 let lastSourceMode = "";
@@ -88,24 +88,6 @@ const normName = (s) =>
     .replace(/\batl\b/g, "atletico")
     .replace(/\s+/g, " ")
     .trim();
-
-const nameTokens = (s) =>
-  new Set(normName(s).split(" ").filter((t) => t.length >= 3 && !["the"].includes(t)));
-
-const tokensOverlap = (a, b) => {
-  const tb = nameTokens(b);
-  for (const t of nameTokens(a)) if (tb.has(t)) return true;
-  return false;
-};
-
-// Same match across sources? Same league, kickoff within 15 min, and at
-// least one side's team name shares a token (handles "Tottenham" vs
-// "Tottenham Hotspur", "Dortmund" vs "Borussia Dortmund", "PSG" vs
-// "Paris Saint-Germain" via the opponent matching).
-const sameMatch = (a, b) =>
-  a.league.code === b.league.code &&
-  Math.abs((a.kickoffTs || 0) - (b.kickoffTs || 0)) <= 15 * 60 &&
-  (tokensOverlap(a.homeFull, b.homeFull) || tokensOverlap(a.awayFull, b.awayFull));
 
 // ---------- ESPN ----------
 // datesParam (YYYYMMDD) pins the scoreboard to one calendar day. Without
@@ -202,11 +184,11 @@ const parseMatch = (e, league) => {
 
 // ---------- Flashscore ----------
 // Cache-busting headers + timestamp query: Flashscore's CDN (varnish)
-// serves a cached snapshot of the main feed with an Age header in the
-// minutes (verified 2026-12-04: clocks frozen across polls while ESPN
-// advanced). The query does not always defeat the cache, so mergeSources
-// also runs a lag guard that trusts ESPN on disagreement. The incidents
-// feed (df_sui) stays fresh and remains the scorer source.
+// can serve a cached snapshot of the main feed with an Age header in the
+// minutes (verified 2026-12-04: clocks frozen across polls). The query
+// does not always defeat the cache. The incidents feed (df_sui) stays
+// fresh and remains the scorer/card source, and bumpScoreFromGoals lets
+// it correct a stale scoreboard score.
 const FS_HEADERS = {
   ...BROWSER_HEADERS,
   "x-fsign": "SW9D1eZo",
@@ -260,8 +242,7 @@ const fetchFlashscore = async () => {
       redHome: parseInt(f.GRA, 10) || 0,
       redAway: parseInt(f.GRB, 10) || 0,
       state,
-      // Non-numeric AC while live is Flashscore's half-time break marker;
-      // ESPN enrichment also sets detail="HT" when it sees it.
+      // Non-numeric AC while live is Flashscore's half-time break marker.
       detail: state === "in" && minute && !isMinute ? "HT" : "",
       clock: state === "in" && isMinute ? `${minute}'` : "",
       date: kickoffTs ? new Date(kickoffTs * 1000).toISOString() : "",
@@ -382,8 +363,8 @@ const goalScoreLine = (m, g, idx) => {
 };
 
 // Already-posted event keys carried on the match state (2026-12-05 fix).
-// Count-growth slicing alone re-posts events when a list shrinks on a
-// source flip (Flashscore incidents <-> ESPN) and later regrows: the
+// Count-growth slicing alone re-posts events when a list shrinks (a
+// dropped incident record) and later regrows: the
 // same yellow was sliced and posted again. diffMatch records every
 // event key it has seen on m._seenEvents, and pollOnce stores m, so the
 // memory survives list shrink/regrow across polls.
@@ -457,8 +438,8 @@ const diffMatch = (prev, m) => {
   }
 
   // Yellow cards: key-based dedupe, not list length. The yellows list
-  // has no scoreboard total anchoring it, so it shrinks/regrows when
-  // the source flips between Flashscore incidents and ESPN; any yellow
+  // has no scoreboard total anchoring it, so it can shrink/regrow if an
+  // incident record drops out of the feed; any yellow
   // whose key was already seen (posted or seeded) never posts again.
   // A second yellow must post as red only: skip any yellow matching a
   // red on the current list (same player and minute).
@@ -518,7 +499,7 @@ const enabledGroups = async () => {
   }
 };
 
-// ---------- merge Flashscore (primary) + ESPN (enrichment/fallback) ----------
+// ---------- match clock ----------
 // Match clock in minutes for cross-source comparison. "45'+3'" counts as
 // 48, half time as 45, full time as 90. Returns null when unknown.
 const clockMinutes = (m) => {
@@ -532,91 +513,14 @@ const clockMinutes = (m) => {
   return Number.isFinite(n) ? n : null;
 };
 
-// Lag guard (2026-12-04): Flashscore's main feed can be a stale CDN
-// snapshot (frozen clocks, missing goals) while ESPN stays fresh. When
-// the two disagree on score, state, or clock by more than 5 minutes,
-// trust ESPN for score/clock/state and keep Flashscore only for scorer
-// incidents (its df_sui feed stays fresh). Disagreements are logged once
-// per signature so the journal shows the fault without 30s spam.
-const lagLogSeen = new Set();
-const applyLagGuard = (fm, em) => {
-  const fsMin = clockMinutes(fm);
-  const esMin = clockMinutes(em);
-  const scoreDiff = fm.homeScore !== em.homeScore || fm.awayScore !== em.awayScore;
-  const stateDiff = fm.state !== em.state;
-  const clockDiff = fsMin != null && esMin != null && Math.abs(fsMin - esMin) > 5;
-  if (!scoreDiff && !stateDiff && !clockDiff) return false;
-  // Signature excludes clocks so a persistently stale feed logs once per
-  // score/state combination instead of once per poll.
-  const sig = `${fm.id}|${fm.homeScore}-${fm.awayScore}|${em.homeScore}-${em.awayScore}|${fm.state}|${em.state}`;
-  if (!lagLogSeen.has(sig)) {
-    lagLogSeen.add(sig);
-    if (lagLogSeen.size > 500) lagLogSeen.clear();
-    console.log(
-      `[liveScores] source disagreement ${fm.home} vs ${fm.away}: Flashscore ${fm.homeScore}-${fm.awayScore} ${fm.state} clock=${fm.clock || "?"} vs ESPN ${em.homeScore}-${em.awayScore} ${em.state} clock=${em.clock || "?"}; trusting ESPN`,
-    );
-  }
-  fm.homeScore = em.homeScore;
-  fm.awayScore = em.awayScore;
-  fm.state = em.state;
-  fm.clock = em.clock;
-  fm.detail = em.detail;
-  fm.trustedEspn = true;
-  return true;
-};
-
-const mergeSources = (fsMatches, espnMatches) => {
-  const merged = [];
-  const usedEspn = new Set();
-
-  for (const fm of fsMatches) {
-    const em = espnMatches.find((e) => !usedEspn.has(e.id) && sameMatch(fm, e));
-    if (em) {
-      usedEspn.add(em.id);
-      alias.set(em.id, fm.id);
-      alias.set(fm.id, fm.id);
-      fm.espnGoals = em.goals;
-      fm.espnReds = em.reds;
-      fm.espnYellows = em.yellows || [];
-      fm.espnMissedPens = em.missedPens || [];
-      if (em.homeFull && em.homeFull.length > fm.homeFull.length) fm.homeFull = em.homeFull;
-      if (em.awayFull && em.awayFull.length > fm.awayFull.length) fm.awayFull = em.awayFull;
-      // Lag guard before the HT enrichment below: copying ESPN's HT flag
-      // first would mask a stale Flashscore clock in clockMinutes.
-      applyLagGuard(fm, em);
-      // ESPN enrichment: half-time flag
-      if (em.detail === "HT") fm.detail = "HT";
-    }
-    merged.push(fm);
-  }
-
-  for (const em of espnMatches) {
-    if (usedEspn.has(em.id)) continue;
-    // Adopt the canonical id if this ESPN match was paired with a
-    // Flashscore match before (Flashscore gap mid-game must not duplicate).
-    let canonical = alias.get(em.id);
-    if (!canonical) {
-      for (const [id, prev] of state) {
-        if (sameMatch(em, prev)) { canonical = id; break; }
-      }
-    }
-    if (canonical) em.id = canonical;
-    merged.push(em);
-  }
-  return merged;
-};
-
 // Fill goals/reds/yellows/missedPens for a Flashscore match from its
-// incident feed, with ESPN lists as fallback and for borrowed names.
-// Yellow and missed-penalty counts have no scoreboard total to compare
-// against, so live matches fetch incidents every poll (the feed is
-// small); finished matches keep the previous lists.
-// Dedupe key: side + normalized minute + surname, so Flashscore
-// "Mayulu S." / "45+2'" and ESPN "Senny Mayulu" / "45'+2'" count as
-// the same event and never double-post. Flashscore names are
-// "Surname I." (surname first, initial last), ESPN names are full
-// "First Surname": when the last token is a single-letter initial,
-// the surname is the first token.
+// incident feed alone. Yellow and missed-penalty counts have no
+// scoreboard total to compare against, so live matches fetch incidents
+// every poll (the feed is small); finished matches keep the previous
+// lists.
+// Dedupe key: side + normalized minute + surname. Flashscore names are
+// "Surname I." (surname first, initial last): when the last token is a
+// single-letter initial, the surname is the first token.
 const eventKey = (g) => {
   const parts = (g.player || "")
     .replace(/\./g, "")
@@ -630,17 +534,6 @@ const eventKey = (g) => {
       : parts[parts.length - 1] || "";
   const minute = String(g.minute || "").replace(/['\s]/g, "");
   return `${g.teamId || ""}|${minute}|${surname}`;
-};
-
-const borrowMissing = (list, espnList, cap = Infinity) => {
-  if (!espnList?.length) return list;
-  const have = new Set(list.map(eventKey));
-  const out = [...list];
-  for (const g of espnList) {
-    if (out.length >= cap) break;
-    if (!have.has(eventKey(g))) out.push(g);
-  }
-  return out;
 };
 
 // The incidents feed is fresh even when the main scoreboard feed is a
@@ -678,21 +571,21 @@ const enrichFlashscoreMatch = async (m, prev) => {
   const totalReds = (m.redHome || 0) + (m.redAway || 0);
   if (!prev) {
     // First sighting: seed silently so old events never flood on restart.
-    // For a match already live, seed from Flashscore incidents too: the
-    // ESPN-only seed uses different event keys (minute formats, missing
-    // names), so the first Flashscore poll after a restart made every
-    // old yellow look new and spammed groups (seen 2026-12-05 14:41).
-    m.goals = padToCount(m.espnGoals || [], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
-    m.reds = padToCount(m.espnReds || [], totalReds, () => ({ teamId: "", player: "", minute: "" }));
-    m.yellows = m.espnYellows || [];
-    m.missedPens = m.espnMissedPens || [];
+    // For a match already live, seed every list from Flashscore incidents
+    // so the seen-event keys are real from the first poll (an empty seed
+    // made every old yellow look new and spammed groups, 2026-12-05).
+    m.goals = padToCount([], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
+    m.reds = padToCount([], totalReds, () => ({ teamId: "", player: "", minute: "" }));
+    m.yellows = [];
+    m.missedPens = [];
     if (m.state === "in" && m.fsId) {
       try {
         const incidents = await fetchIncidents(m.fsId);
         if (incidents) {
-          m.yellows = borrowMissing(incidents.yellows, m.espnYellows);
-          m.missedPens = borrowMissing(incidents.missedPens, m.espnMissedPens);
-          m.reds = borrowMissing(incidents.reds, m.espnReds, Math.max(totalReds, incidents.reds.length));
+          m.goals = padToCount(incidents.goals, totalGoals, () => ({ teamId: "", player: "", minute: "" }));
+          m.reds = padToCount(incidents.reds, totalReds, () => ({ teamId: "", player: "", minute: "" }));
+          m.yellows = incidents.yellows;
+          m.missedPens = incidents.missedPens;
         }
       } catch (err) {
         console.error("[liveScores] seed incidents fetch failed:", err.message);
@@ -701,18 +594,10 @@ const enrichFlashscoreMatch = async (m, prev) => {
     bumpScoreFromGoals(m);
     return;
   }
-  if (m.state === "pre") {
-    m.goals = prev.goals;
-    m.reds = prev.reds;
-    m.yellows = prev.yellows || [];
-    m.missedPens = prev.missedPens || [];
-    return;
-  }
-  if (m.state === "post" && prev.state === "post") {
-    // Already finished in an earlier poll (or first seen finished after
-    // a restart): keep the seeded lists. Fetching incidents here would
-    // make last night's cards look "new" against the ESPN-only seed and
-    // flood groups the next morning.
+  if (m.state === "pre" || (m.state === "post" && prev.state === "post")) {
+    // Not started yet, or already finished in an earlier poll: keep the
+    // previous lists. Fetching incidents for a finished match would make
+    // last night's cards look "new" and flood groups the next morning.
     m.goals = prev.goals;
     m.reds = prev.reds;
     m.yellows = prev.yellows || [];
@@ -726,15 +611,10 @@ const enrichFlashscoreMatch = async (m, prev) => {
     console.error("[liveScores] incidents fetch failed:", err.message);
   }
   if (incidents) {
-    m.goals = borrowMissing(incidents.goals, m.espnGoals, Math.max(totalGoals, incidents.goals.length));
-    m.reds = borrowMissing(incidents.reds, m.espnReds, Math.max(totalReds, incidents.reds.length));
-    m.yellows = borrowMissing(incidents.yellows, m.espnYellows);
-    m.missedPens = borrowMissing(incidents.missedPens, m.espnMissedPens);
-  } else if (m.espnGoals) {
-    m.goals = m.espnGoals;
-    m.reds = m.espnReds || [];
-    m.yellows = m.espnYellows || [];
-    m.missedPens = m.espnMissedPens || [];
+    m.goals = incidents.goals;
+    m.reds = incidents.reds;
+    m.yellows = incidents.yellows;
+    m.missedPens = incidents.missedPens;
   } else {
     m.goals = prev.goals;
     m.reds = prev.reds;
@@ -1234,30 +1114,20 @@ const pollOnce = async () => {
   if (polling) return;
   polling = true;
   try {
-    let fsMatches = [];
-    let fsOk = false;
+    // Flashscore alone (Alphabolt, 2026-12-08). If its feed fails, skip
+    // this poll entirely: state stays untouched, so nothing floods or
+    // double-posts when the feed recovers. No ESPN fallback.
+    let all;
     try {
-      fsMatches = await fetchFlashscore();
-      fsOk = true;
+      all = await fetchFlashscore();
     } catch (err) {
-      console.error("[liveScores] Flashscore fetch failed:", err.message);
+      console.error("[liveScores] Flashscore fetch failed, skipping poll:", err.message);
+      return;
     }
-
-    // All 5 leagues in parallel so one slow league cannot delay the poll.
-    const espnMatches = [];
-    const espnResults = await Promise.allSettled(LEAGUES.map((league) => fetchLeague(league)));
-    espnResults.forEach((r, i) => {
-      if (r.status === "fulfilled") espnMatches.push(...r.value);
-      else console.error(`[liveScores] ESPN fetch ${LEAGUES[i].code} failed:`, r.reason?.message || r.reason);
-    });
-
-    const mode = fsOk ? "flashscore+espn" : "espn-only";
-    if (mode !== lastSourceMode) {
-      console.log(`[liveScores] source mode: ${mode}`);
-      lastSourceMode = mode;
+    if (lastSourceMode !== "flashscore-only") {
+      console.log("[liveScores] source mode: flashscore-only");
+      lastSourceMode = "flashscore-only";
     }
-
-    const all = fsOk ? mergeSources(fsMatches, espnMatches) : espnMatches;
     if (!all.length) return;
 
     const updates = [];
@@ -1495,9 +1365,7 @@ export {
   fetchFlashscore,
   fetchIncidents,
   parseIncidents,
-  mergeSources,
   clockMinutes,
-  applyLagGuard,
   watDateKey,
   isTodayWAT,
   todayDatesParamWAT,
