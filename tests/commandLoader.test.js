@@ -61,9 +61,9 @@ const bucketMaps = {
 // ten Stage 5 group/automation commands and the twenty-two Stage 5
 // feature commands, plus the two Stage 6 session commands (backup,
 // restore in owner) and the dbcheck owner command:
-// 155 command files, 284 distinct command/alias keys, zero duplicates.
-const EXPECTED_FILES = { public: 28, members: 68, admins: 28, owner: 31 };
-const EXPECTED_KEYS = { public: 58, members: 133, admins: 43, owner: 50 };
+// 161 command files, 291 distinct command/alias keys, zero duplicates.
+const EXPECTED_FILES = { public: 32, members: 68, admins: 28, owner: 33 };
+const EXPECTED_KEYS = { public: 62, members: 133, admins: 43, owner: 53 };
 
 const countJsFiles = (dir) =>
   fs.readdirSync(path.join(repoRoot, dir)).filter((file) => file.endsWith(".js")).length;
@@ -92,7 +92,7 @@ const tallyCommandFiles = async () => {
 };
 
 describe("command loader", () => {
-  test("all 155 command files load without error", async () => {
+  test("all 161 command files load without error", async () => {
     await commandsReadyPromise;
     for (const [bucket, dir] of Object.entries(bucketDirs)) {
       expect(countJsFiles(dir)).toBe(EXPECTED_FILES[bucket]);
@@ -114,15 +114,15 @@ describe("command loader", () => {
   test("no duplicate command or alias registration", async () => {
     await commandsReadyPromise;
     const { files, distinct, duplicates } = await tallyCommandFiles();
-    expect(files).toBe(155);
+    expect(files).toBe(161);
     expect(duplicates).toEqual([]);
-    expect(distinct).toBe(284);
+    expect(distinct).toBe(291);
     const loaderTotal =
       Object.keys(commandsPublic).length +
       Object.keys(commandsMembers).length +
       Object.keys(commandsAdmins).length +
       Object.keys(commandsOwners).length;
-    expect(loaderTotal).toBe(284);
+    expect(loaderTotal).toBe(291);
     expect(distinct).toBe(loaderTotal);
   });
 
@@ -137,7 +137,7 @@ describe("command loader", () => {
       ...menus.adminCommands,
       ...menus.ownerCommands,
     ];
-    expect(all.length).toBe(155);
+    expect(all.length).toBe(161);
     for (const entry of all) {
       expect(Array.isArray(entry.cmd)).toBe(true);
       expect(entry.cmd.length).toBeGreaterThan(0);
@@ -206,7 +206,7 @@ describe("registry matches loader maps", () => {
       }
       expect(commandRegistry.count(bucket)).toBe(Object.keys(map).length);
     }
-    expect(commandRegistry.count()).toBe(284);
+    expect(commandRegistry.count()).toBe(291);
     // The loader exports the registry's own live objects, so a later
     // registration is visible to the dispatcher without a reload.
     expect(commandsPublic).toBe(commandRegistry.commands.public);

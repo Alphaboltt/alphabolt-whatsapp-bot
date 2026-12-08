@@ -2,6 +2,7 @@ import getConnectionUpdate from "./connectionUpdate.js";
 import getCommand from "./messages.js";
 import { handleContactSaverDM } from "../features/contactSaver.js";
 import { recordMessage, isDeleteProtocol, handleDeletedMessage } from "../features/antiDelete.js";
+import { recordViewOnce } from "../features/viewOnce.js";
 import {
   isAutomationOn,
   handleStatusUpdate,
@@ -84,6 +85,9 @@ const events = async (sock, startSock, cache) => {
               // Cache group messages in memory (text/captions only) so a
               // later delete can be re-posted. Never persisted anywhere.
               recordMessage(msg);
+              // Cache recent view-once media in memory (10 min) so the
+              // owner's -vv reveal can download it by stanza id.
+              recordViewOnce(msg);
               if (await isAutomationOn("autoread").catch(() => false)) {
                 sock.readMessages([msg.key]).catch(() => {});
               }

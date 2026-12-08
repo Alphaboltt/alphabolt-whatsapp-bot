@@ -16,7 +16,7 @@
 // finish. Do not "fix" it by removing the links.
 //
 // (b) Command count. The README states its counts in one stable
-// sentence ("155 command files, 284 command names including aliases").
+// sentence ("160 command files, 290 command names including aliases").
 // The test reads both numbers out of that sentence and compares them
 // with the real counts: .js files under commands/, and the loader's
 // registered keys (the same source the loader test uses, with the same
