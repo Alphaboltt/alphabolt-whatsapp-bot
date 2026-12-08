@@ -317,7 +317,9 @@ Group games. Each game has its own help: `-quiz help`,
   `-quiz join` to play and `-quiz top` for the leaderboard.
 - `-wordgame` (aliases `-words`, `-lettergame`): word game. The bot
   gives a random letter, you answer with a real word starting with
-  it. Last one standing wins.
+  it. Minimum length starts at 3 letters and rises every 3 rounds;
+  longer word = more points, longest word of the game gets a bonus.
+  Last one standing wins.
 - `-naijaquiz` (aliases `-nigeriaquiz`, `-naija`): Nigeria quiz,
   with political, food, cultural, and random questions.
 - `-gquiz` (aliases `-gq`, `-generalquiz`): general knowledge quiz.

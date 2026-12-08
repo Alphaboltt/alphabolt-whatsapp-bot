@@ -9,10 +9,24 @@ const JOIN_TIME_MS = 30_000;
 const TURN_TIME_MS = 15_000;
 const NEXT_DELAY_MS = 2_000;
 const MIN_PLAYERS = 2;
-// Word-length rule (Alphabolt, 2026-12-03): length does not matter. A word counts
-// as long as it starts with the chosen letter and is a real dictionary word, whether
-// it is 3 letters or 7. (The old exact-length levels were removed at his instruction.)
+// Word-length rule (Alphabolt, 2026-12-08): not any length any more.
+// The minimum word length starts at 3 letters and each length lasts
+// 3 rounds before moving up (rounds 1-3: 3 letters, rounds 4-6: 4,
+// rounds 7-9: 5, and on and on), capped at 10 so a hard letter stays
+// possible inside 15 seconds. Points = the word's length, so a longer
+// word scores more, and the longest word of the game earns its player
+// a bonus at the end. (Supersedes the 2026-12-03 any-length rule.)
+const START_MIN_LENGTH = 3;
+const MAX_MIN_LENGTH = 10;
+const ROUNDS_PER_LENGTH = 3;
+const LONGEST_WORD_BONUS = 5;
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+const minLengthForRound = (round) =>
+  Math.min(
+    START_MIN_LENGTH + Math.floor((round - 1) / ROUNDS_PER_LENGTH),
+    MAX_MIN_LENGTH,
+  );
 
 // Dictionary: words_alpha.txt from dwyl/english-words, filtered to 3-15 letters.
 // If the file is missing, download it again with:
@@ -56,29 +70,41 @@ const endGame = async (sock, groupJid, game, stoppedEarly = false) => {
   const alive = alivePlayers(game);
   const winner = !stoppedEarly && alive.length === 1 ? alive[0] : null;
 
+  // Longest word of the game earns its player bonus points.
+  const longest = game.longest || null;
+  if (longest) {
+    const owner = game.players.find((p) => p.jid === longest.jid);
+    if (owner) owner.points += LONGEST_WORD_BONUS;
+  }
+
   // Record stats for everyone who played (only for games that actually ran)
   if (game.phase === "playing" || winner) {
     for (const p of game.players) {
-      recordWordGameResult(groupJid, p.jid, p.name, winner?.jid === p.jid, p.words).catch(() => {});
+      recordWordGameResult(groupJid, p.jid, p.name, winner?.jid === p.jid, p.words, p.points).catch(() => {});
     }
   }
 
-  const rows = [...game.players].sort((a, b) => b.words - a.words);
-  const stats = rows.map((p) => `• ${p.name} — ${p.words} word${p.words === 1 ? "" : "s"}${p.alive ? "" : " (out)"}`).join("\n");
+  const rows = [...game.players].sort((a, b) => b.points - a.points || b.words - a.words);
+  const stats = rows
+    .map((p) => `• ${p.name} — ${p.points} points (${p.words} word${p.words === 1 ? "" : "s"})${p.alive ? "" : " (out)"}`)
+    .join("\n");
+  const longestLine = longest
+    ? `\n🏅 Longest word: *${longest.word}* (${longest.word.length} letters) by ${longest.name} — +${LONGEST_WORD_BONUS} bonus points`
+    : "";
 
   if (stoppedEarly) {
-    await send(sock, groupJid, `🛑 *Word game stopped!*\n━━━━━━━━━━━━━━━━\n${stats || "No words played."}`);
+    await send(sock, groupJid, `🛑 *Word game stopped!*\n━━━━━━━━━━━━━━━━\n${stats || "No words played."}${longestLine}`);
     return;
   }
 
   if (winner) {
     const text =
       `🏆 *Last one standing: @${winner.jid.split("@")[0]} (${winner.name})!*\n` +
-      `━━━━━━━━━━━━━━━━\n${stats}\n\n` +
+      `━━━━━━━━━━━━━━━━\n${stats}${longestLine}\n\n` +
       `Type ${PREFIX}wordgame top for the all-time leaderboard.`;
     await send(sock, groupJid, text, [winner.jid]);
   } else {
-    await send(sock, groupJid, `🏁 *Word game finished!*\n━━━━━━━━━━━━━━━━\n${stats || "No words played."}`);
+    await send(sock, groupJid, `🏁 *Word game finished!*\n━━━━━━━━━━━━━━━━\n${stats || "No words played."}${longestLine}`);
   }
 };
 
@@ -88,10 +114,11 @@ const askWord = (sock, groupJid, game, player) => {
   game.currentLetter = LETTERS[Math.floor(Math.random() * LETTERS.length)];
   game.turnStartAt = Date.now();
 
+  const minLen = minLengthForRound(game.round);
   const text =
     `🎯 @${player.jid.split("@")[0]} (${player.name}), your turn!\n` +
-    `🔤 Letter: *${game.currentLetter}* — give a word starting with *${game.currentLetter}* (any length).\n` +
-    `⏱ ${TURN_TIME_MS / 1000} seconds!`;
+    `🔤 Letter: *${game.currentLetter}* — give a word starting with *${game.currentLetter}*, at least *${minLen} letters*.\n` +
+    `💎 Longer word = more points. ⏱ ${TURN_TIME_MS / 1000} seconds!`;
   send(sock, groupJid, text, [player.jid]);
 
   game.timer = setTimeout(() => {
@@ -118,9 +145,21 @@ const nextTurn = (sock, groupJid, game) => {
     return;
   }
 
-  // A full round just finished: everyone alive has played. Start a fresh round.
+  // A full round just finished: everyone alive has played. Start a fresh
+  // round. The minimum length only rises every 3 rounds (3 letters for
+  // rounds 1-3, 4 for rounds 4-6, ...), so announce only when it moves.
   if (alive.every((p) => game.playedThisRound.has(p.jid))) {
     game.playedThisRound.clear();
+    const prevMin = minLengthForRound(game.round);
+    game.round += 1;
+    const newMin = minLengthForRound(game.round);
+    if (newMin > prevMin) {
+      send(
+        sock,
+        groupJid,
+        `🔺 *Round ${game.round}!* Minimum length is now *${newMin} letters*.`,
+      );
+    }
   }
 
   // Next alive player in turn order
@@ -142,7 +181,8 @@ const beginPlay = async (sock, groupJid, game) => {
     groupJid,
     `🔤 *Game on!* ${game.players.length} players, last one standing wins.\n` +
       `Each turn you get a random letter and ${TURN_TIME_MS / 1000} seconds.\n` +
-      `Give any real word starting with that letter. Any length counts, 3 letters or 10.\n` +
+      `Minimum length starts at 3 letters, and each length lasts 3 rounds before it moves up: 3, then 4, then 5, and on and on.\n` +
+      `💎 Longer word = more points (points = word length). The longest word of the game gets +${LONGEST_WORD_BONUS} bonus points.\n` +
       `No repeating a word another player has used. Run out of time and you're OUT!\n` +
       `━━━━━━━━━━━━━━━━\n*Turn order:*\n${order}`,
   );
@@ -160,6 +200,8 @@ const startWordGame = async (sock, groupJid, { startedBy } = {}) => {
     phase: "joining",
     players: [],
     turnIdx: -1,
+    round: 1,
+    longest: null,
     playedThisRound: new Set(),
     usedWords: new Set(),
     timer: null,
@@ -176,7 +218,8 @@ const startWordGame = async (sock, groupJid, { startedBy } = {}) => {
     groupJid,
     `🔤 *Word Game!*\n` +
       `Who is interested? Type *join* in the next ${JOIN_TIME_MS / 1000} seconds to enter.\n` +
-      `The bot gives you a random letter, you give a word starting with it. Any length counts.\n` +
+      `The bot gives you a random letter, you give a word starting with it.\n` +
+      `Minimum length starts at 3 letters, each length lasts 3 rounds, then it moves up. Longer word = more points!\n` +
       `Last one standing wins!`,
   );
 
@@ -227,7 +270,7 @@ const handleWordGameAnswer = async (sock, msg) => {
     if (game.phase === "joining") {
       if (text.toLowerCase() !== "join") return;
       if (game.players.some((p) => p.jid === senderJid)) return;
-      game.players.push({ jid: senderJid, name, alive: true, words: 0 });
+      game.players.push({ jid: senderJid, name, alive: true, words: 0, points: 0 });
       await send(sock, groupJid, `✅ ${name} joined! (${game.players.length} player${game.players.length === 1 ? "" : "s"} in)`);
       return;
     }
@@ -245,6 +288,15 @@ const handleWordGameAnswer = async (sock, msg) => {
       await send(sock, groupJid, `❌ Must start with *${game.currentLetter}*, ${name}! Clock is running...`);
       return;
     }
+    const minLen = minLengthForRound(game.round);
+    if (word.length < minLen) {
+      await send(
+        sock,
+        groupJid,
+        `❌ Too short, ${name}! Round ${game.round} needs at least *${minLen} letters*. Clock is running...`,
+      );
+      return;
+    }
     if (game.usedWords.has(word)) {
       await send(sock, groupJid, `❌ *${word}* already used! Try another.`);
       return;
@@ -254,14 +306,24 @@ const handleWordGameAnswer = async (sock, msg) => {
       return;
     }
 
-    // Correct
+    // Correct: points = word length, so longer words score more.
     game.awaiting = false;
     if (game.timer) clearTimeout(game.timer);
     game.usedWords.add(word);
     player.words += 1;
+    player.points += word.length;
     game.playedThisRound.add(player.jid);
 
-    await send(sock, groupJid, `✅ *${word}* — correct, ${name}!`);
+    const prevLongest = game.longest;
+    const isNewLongest = !prevLongest || word.length > prevLongest.word.length;
+    if (isNewLongest) game.longest = { word, jid: player.jid, name: player.name };
+
+    await send(
+      sock,
+      groupJid,
+      `✅ *${word}* — correct, ${name}! +${word.length} points (total ${player.points})` +
+        (isNewLongest && prevLongest ? `\n🔥 New longest word!` : ""),
+    );
 
     setTimeout(() => {
       if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);

@@ -17,7 +17,8 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `How it works:\n` +
       `• Turn by turn, the bot gives you a random letter (A-Z).\n` +
       `• Reply with a word starting with that letter.\n` +
-      `• Any length counts, as long as it is a real word.\n` +
+      `• Minimum length starts at 3 letters, and each length lasts 3 rounds before it moves up: 3, then 4, then 5, and on and on.\n` +
+      `• Longer word = more points (points = word length). The longest word of the game gets +5 bonus points.\n` +
       `• 15 seconds per turn. Run out of time and you're OUT.\n` +
       `• You cannot use a word another player has already used.\n` +
       `• Last player standing wins!\n\n` +
@@ -33,7 +34,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     }
     const medals = ["🥇", "🥈", "🥉"];
     const lines = top.map(
-      (r, i) => `${medals[i] || `${i + 1}.`} ${r.name} — ${r.wins} win${r.wins === 1 ? "" : "s"} (${r.words} words, ${r.games} games)`,
+      (r, i) => `${medals[i] || `${i + 1}.`} ${r.name} — ${r.wins} win${r.wins === 1 ? "" : "s"} (${r.points || 0} points, ${r.words} words, ${r.games} games)`,
     );
     return sendMessageWTyping(
       from,
@@ -68,7 +69,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 export default () => ({
   cmd: ["wordgame", "words", "lettergame"],
   section: "games",
-  desc: "Word game for the group: random letter, any real word starting with it, last one standing wins.",
+  desc: "Word game for the group: random letter, minimum length starts at 3 and rises every 3 rounds, longer word = more points, last one standing wins.",
   usage: "wordgame [top|stop|help]",
   handler,
 });
