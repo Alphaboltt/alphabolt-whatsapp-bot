@@ -222,6 +222,10 @@ const fetchFlashscore = async () => {
   for (const f of parseFsRecords(text)) {
     if (f.ZA) league = leagueForFlashscoreHeader(f.ZA);
     if (!f.AA || !league) continue;
+    // Flashscore groups youth/reserve sides under the senior league
+    // header (Bolton U21 under "Premier League", 2026-12-08): their
+    // goal updates are noise in the groups, so skip them entirely.
+    if (/\bU(16|17|18|19|20|21|23)\b|\bReserves?\b|\bYouth\b/i.test(`${f.AE || ""} ${f.AF || ""}`)) continue;
     const ab = f.AB || "1";
     const state = ab === "3" ? "post" : ab === "2" ? "in" : "pre";
     const minute = f.AC || "";
@@ -243,8 +247,13 @@ const fetchFlashscore = async () => {
       redAway: parseInt(f.GRB, 10) || 0,
       state,
       // Non-numeric AC while live is Flashscore's half-time break marker.
+      // The AC minute itself is NOT trusted for the clock: it can freeze
+      // for a whole match while the score keeps updating (2026-12-08:
+      // Viking-Feyenoord and Villarreal-Sabah stuck at 13' from the 35th
+      // minute to full time). Clock/HT are derived in enrich from the
+      // kickoff time and the incident feed's half markers instead.
       detail: state === "in" && minute && !isMinute ? "HT" : "",
-      clock: state === "in" && isMinute ? `${minute}'` : "",
+      clock: "",
       date: kickoffTs ? new Date(kickoffTs * 1000).toISOString() : "",
       kickoffTs,
       goals: [],
@@ -269,7 +278,25 @@ const parseIncidents = (text) => {
   const reds = [];
   const yellows = [];
   const missedPens = [];
-  for (const f of parseFsRecords(text)) {
+  let hasSecondHalf = false;
+  // First occurrence wins per record: a goal record carries its assist
+  // as a second incident inside the same record (IE÷3 goal ... IE÷8
+  // assistance, IF overwritten by the assister). Last-wins parsing
+  // silently dropped every assisted goal (found 2026-12-08: Viking
+  // 3-3 Feyenoord parsed as 3 goals). ESPN borrowing used to mask it.
+  const records = text.split("~").map((rec) => {
+    const f = {};
+    for (const part of rec.split("¬")) {
+      const i = part.indexOf("÷");
+      if (i > 0 && !(part.slice(0, i) in f)) f[part.slice(0, i)] = part.slice(i + 1);
+    }
+    return f;
+  });
+  for (const f of records) {
+    // Period section headers: "AC÷1st Half" / "AC÷2nd Half" (verified
+    // live 2026-12-08). The 2nd Half header only appears after the
+    // restart, which is how HT is detected without the main feed clock.
+    if (/2nd Half/i.test(f.AC || "")) hasSecondHalf = true;
     if (!f.IE) continue;
     const side = f.IA === "1" ? "home" : f.IA === "2" ? "away" : "";
     const label = f.IK || "";
@@ -304,7 +331,7 @@ const parseIncidents = (text) => {
       yellows.push({ teamId: side, player: f.IF || "", minute: f.IB || "" });
     }
   }
-  return { goals, reds, yellows, missedPens };
+  return { goals, reds, yellows, missedPens, hasSecondHalf };
 };
 
 const fetchIncidents = async (fsId) => {
@@ -314,15 +341,6 @@ const fetchIncidents = async (fsId) => {
   });
   if (!res.ok) throw new Error(`Flashscore incidents HTTP ${res.status}`);
   return parseIncidents(await res.text());
-};
-
-// Pad goal/red lists with nameless placeholders so counts always match the
-// scoreboard even if an incident record is missing (seen on some finished
-// matches). diffMatch only fires on count growth, so placeholders are safe.
-const padToCount = (list, count, make) => {
-  const out = [...list];
-  while (out.length < count) out.push(make());
-  return out.slice(0, Math.max(count, list.length));
 };
 
 // ---------- diff / messages ----------
@@ -397,13 +415,14 @@ const diffMatch = (prev, m) => {
     msgs.push(`🔴 *LIVE*: ${m.league.flag} ${m.league.name}\n${m.home} vs ${m.away}`);
   }
 
-  // Goals: use the details list so scorer + minute are right even if 2 goals
-  // landed between polls. Count growth stays the gate (scoreboard-anchored
-  // via padToCount, placeholders included), with a seen-key filter so a
+  // Goals: use the incident list so scorer + minute are right even if 2
+  // goals landed between polls. Count growth is the gate, with a
+  // seen-key filter so a
   // goal that returns after a source-flip shrink never re-posts.
   if (m.goals.length > prev.goals.length) {
     const start = prev.goals.length;
     m.goals.slice(start).forEach((g, i) => {
+      if (!g.player && !g.teamId) return; // placeholder, never news
       if (g.player && prevSeen.goals.has(eventKey(g))) return;
       const scorer = g.player ? `\n${g.player}${g.minute ? ` (${g.minute})` : ""}${g.penalty ? ", penalty" : ""}${g.ownGoal ? ", own goal" : ""}` : "";
       // Drop the scoreboard clock when it is behind the scorer minute:
@@ -566,31 +585,58 @@ const bumpScoreFromGoals = (m) => {
   }
 };
 
+// Derive match clock + HT flag from kickoff time and the incident
+// feed's half markers. The main feed's AC minute can freeze (see
+// fetchFlashscore), so it never drives the clock or HT on its own.
+const deriveClockAndDetail = (m, incidents, prev) => {
+  if (m.state === "post") { m.detail = ""; m.clock = ""; return; }
+  if (m.state !== "in" || !m.kickoffTs) return;
+  if (!incidents) {
+    // Incident feed unreachable this poll: keep last known clock/HT
+    // rather than guessing a transition.
+    if (prev) { m.detail = prev.detail || ""; m.clock = prev.clock || ""; }
+    return;
+  }
+  const elapsedMin = (Date.now() / 1000 - m.kickoffTs) / 60;
+  if (incidents.hasSecondHalf) {
+    m.detail = "";
+    // Second half starts ~62 min after kickoff (45 + stoppage + 15 HT).
+    const minute = 45 + Math.max(1, Math.round(elapsedMin - 62));
+    m.clock = `${Math.min(minute, 99)}'`;
+  } else if (elapsedMin >= 50 || m.detail === "HT") {
+    m.detail = "HT";
+    m.clock = "";
+  } else {
+    m.detail = "";
+    m.clock = `${Math.max(1, Math.round(elapsedMin))}'`;
+  }
+};
+
 const enrichFlashscoreMatch = async (m, prev) => {
-  const totalGoals = m.homeScore + m.awayScore;
-  const totalReds = (m.redHome || 0) + (m.redAway || 0);
   if (!prev) {
     // First sighting: seed silently so old events never flood on restart.
     // For a match already live, seed every list from Flashscore incidents
     // so the seen-event keys are real from the first poll (an empty seed
     // made every old yellow look new and spammed groups, 2026-12-05).
-    m.goals = padToCount([], totalGoals, () => ({ teamId: "", player: "", minute: "" }));
-    m.reds = padToCount([], totalReds, () => ({ teamId: "", player: "", minute: "" }));
+    m.goals = [];
+    m.reds = [];
     m.yellows = [];
     m.missedPens = [];
+    let seedIncidents = null;
     if (m.state === "in" && m.fsId) {
       try {
-        const incidents = await fetchIncidents(m.fsId);
-        if (incidents) {
-          m.goals = padToCount(incidents.goals, totalGoals, () => ({ teamId: "", player: "", minute: "" }));
-          m.reds = padToCount(incidents.reds, totalReds, () => ({ teamId: "", player: "", minute: "" }));
-          m.yellows = incidents.yellows;
-          m.missedPens = incidents.missedPens;
+        seedIncidents = await fetchIncidents(m.fsId);
+        if (seedIncidents) {
+          m.goals = seedIncidents.goals;
+          m.reds = seedIncidents.reds;
+          m.yellows = seedIncidents.yellows;
+          m.missedPens = seedIncidents.missedPens;
         }
       } catch (err) {
         console.error("[liveScores] seed incidents fetch failed:", err.message);
       }
     }
+    deriveClockAndDetail(m, seedIncidents, null);
     bumpScoreFromGoals(m);
     return;
   }
@@ -621,10 +667,11 @@ const enrichFlashscoreMatch = async (m, prev) => {
     m.yellows = prev.yellows || [];
     m.missedPens = prev.missedPens || [];
   }
-  // Pad goal/red counts to the scoreboard so a dropped incident record
-  // can never hide a goal or red from diffMatch.
-  m.goals = padToCount(m.goals, totalGoals, () => ({ teamId: "", player: "", minute: m.clock || "" }));
-  m.reds = padToCount(m.reds, totalReds, () => ({ teamId: "", player: "", minute: m.clock || "" }));
+  // No placeholder padding to the scoreboard count: when the scoreboard
+  // ran ahead of the incident feed, padded nameless "goals" posted as
+  // phantom GOAL updates with no scorer and triggered duplicate video
+  // hunts (2026-12-08). The incident feed alone decides what dropped.
+  deriveClockAndDetail(m, incidents, prev);
   // Fresh incidents can be ahead of a stale scoreboard snapshot: let
   // the goals list correct the score (never lowers it).
   bumpScoreFromGoals(m);
@@ -1144,6 +1191,7 @@ const pollOnce = async () => {
         const prevSeenGoals = seenKeysOf(prev, "goals");
         const startIdx = prev.goals.length;
         m.goals.slice(startIdx).forEach((goal, i) => {
+          if (!goal.player && !goal.teamId) return; // placeholder
           if (goal.player && prevSeenGoals.has(eventKey(goal))) return;
           // Per-goal post-goal score, not the raw scoreboard: two goals
           // between polls must not share one snapshot, and a stale
