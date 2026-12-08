@@ -11,14 +11,15 @@ const NEXT_DELAY_MS = 2_000;
 const MIN_PLAYERS = 2;
 // Word-length rule (Alphabolt, 2026-12-08): not any length any more.
 // The minimum word length starts at 3 letters and each length lasts
-// 3 rounds before moving up (rounds 1-3: 3 letters, rounds 4-6: 4,
-// rounds 7-9: 5, and on and on), capped at 10 so a hard letter stays
+// 6 rounds before moving up (rounds 1-6: 3 letters, rounds 7-12: 4,
+// rounds 13-18: 5, and on and on), capped at 10 so a hard letter stays
 // possible inside 15 seconds. Points = the word's length, so a longer
 // word scores more, and the longest word of the game earns its player
-// a bonus at the end. (Supersedes the 2026-12-03 any-length rule.)
+// a bonus at the end. (Supersedes the 2026-12-03 any-length rule and
+// the 3-rounds-per-length step, which moved up too fast.)
 const START_MIN_LENGTH = 3;
 const MAX_MIN_LENGTH = 10;
-const ROUNDS_PER_LENGTH = 3;
+const ROUNDS_PER_LENGTH = 6;
 const LONGEST_WORD_BONUS = 5;
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -146,8 +147,8 @@ const nextTurn = (sock, groupJid, game) => {
   }
 
   // A full round just finished: everyone alive has played. Start a fresh
-  // round. The minimum length only rises every 3 rounds (3 letters for
-  // rounds 1-3, 4 for rounds 4-6, ...), so announce only when it moves.
+  // round. The minimum length only rises every 6 rounds (3 letters for
+  // rounds 1-6, 4 for rounds 7-12, ...), so announce only when it moves.
   if (alive.every((p) => game.playedThisRound.has(p.jid))) {
     game.playedThisRound.clear();
     const prevMin = minLengthForRound(game.round);
@@ -181,7 +182,7 @@ const beginPlay = async (sock, groupJid, game) => {
     groupJid,
     `🔤 *Game on!* ${game.players.length} players, last one standing wins.\n` +
       `Each turn you get a random letter and ${TURN_TIME_MS / 1000} seconds.\n` +
-      `Minimum length starts at 3 letters, and each length lasts 3 rounds before it moves up: 3, then 4, then 5, and on and on.\n` +
+      `Minimum length starts at 3 letters, and each length lasts 6 rounds before it moves up: 3, then 4, then 5, and on and on.\n` +
       `💎 Longer word = more points (points = word length). The longest word of the game gets +${LONGEST_WORD_BONUS} bonus points.\n` +
       `No repeating a word another player has used. Run out of time and you're OUT!\n` +
       `━━━━━━━━━━━━━━━━\n*Turn order:*\n${order}`,
@@ -219,7 +220,7 @@ const startWordGame = async (sock, groupJid, { startedBy } = {}) => {
     `🔤 *Word Game!*\n` +
       `Who is interested? Type *join* in the next ${JOIN_TIME_MS / 1000} seconds to enter.\n` +
       `The bot gives you a random letter, you give a word starting with it.\n` +
-      `Minimum length starts at 3 letters, each length lasts 3 rounds, then it moves up. Longer word = more points!\n` +
+      `Minimum length starts at 3 letters, each length lasts 6 rounds, then it moves up. Longer word = more points!\n` +
       `Last one standing wins!`,
   );
 
