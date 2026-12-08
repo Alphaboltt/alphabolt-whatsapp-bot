@@ -1,4 +1,4 @@
-﻿import dotenv from "dotenv";
+import dotenv from "dotenv";
 dotenv.config();
 //-------------------------------------------------------------------------------------------------------------//
 import { getGroupData, group } from "../../db/groupData.js";
@@ -12,6 +12,18 @@ import { isDmChatbotEnabled } from "../../features/dmChatbot.js";
 import { member } from "../../db/members.js";
 import { textToVoiceNote } from "../../features/boltVoice.js";
 import { buildPredictions, buildPlayerProps } from "../../features/betPredict.js";
+import {
+  detectLanguage,
+  LANGUAGE_NAMES,
+  rewriteMentions,
+  tagNote,
+  quotedText,
+  currentContext,
+  groupLanguageNote,
+  nextGroupProfile,
+} from "../../features/boltBrain.js";
+import { getLatestCollected } from "../../features/footballNews.js";
+import { isOwnerJid } from "../../utils/roles.js";
 
 // When somebody asks Bolt about betting or predictions in chat, pull
 // the real prediction data (form, league position, player props) and
@@ -85,11 +97,18 @@ const predictionContext = async (prompt) => {
 // stored on their member record so Bolt can greet and recall naturally.
 const FACT_PATTERNS = [
   [/my name is ([A-Za-z][A-Za-z ]{1,30})/i, "name"],
+  [/na ([A-Za-z][A-Za-z ]{1,30}) be my name/i, "name"],
   [/i support ([A-Za-z][A-Za-z ]{2,30})/i, "supports"],
   [/my (?:favourite|favorite) (?:team|club) is ([A-Za-z][A-Za-z ]{2,30})/i, "supports"],
+  [/na ([A-Za-z][A-Za-z ]{2,30}) i dey support/i, "supports"],
+  [/my club na ([A-Za-z][A-Za-z ]{2,30})/i, "supports"],
+  [/i be ([A-Za-z][A-Za-z ]{2,30}) fan/i, "supports"],
   [/my birthday is ([A-Za-z0-9][A-Za-z0-9 ,]{2,30})/i, "birthday"],
   [/i am from ([A-Za-z][A-Za-z ]{2,30})/i, "from"],
+  [/i come from ([A-Za-z][A-Za-z ]{2,30})/i, "from"],
   [/i live in ([A-Za-z][A-Za-z ]{2,30})/i, "lives in"],
+  [/i dey live (?:for|in) ([A-Za-z][A-Za-z ]{2,30})/i, "lives in"],
+  [/i dey (?:for|in) ([A-Za-z][A-Za-z ]{2,30})/i, "lives in"],
 ];
 const extractMemberFacts = async (senderJid, text) => {
   const facts = {};
@@ -159,11 +178,26 @@ Roast examples:
 - Them: "shut up" - You: "make me. oh wait, you no fit, na why you dey vex"
 - Them: "you no get sense" - You: "sense wey you get, na im make you dey argue with bot for group chat?"
 
-Language rule:
-- If someone talks in Hinglish, you reply in Hinglish too. Match their tone and style.
-- Hinglish is a blend of Hindi and English commonly used in casual conversations in India.
-- When someone sends a message in Hinglish (mixing Hindi and English words), you should reply in the same style, matching their tone and language mix.
-- If someone talks in Nigerian Pidgin, you reply in Nigerian Pidgin too. Match their energy exactly, especially when they are roasting you.
+Language rules - this is core to who you are. You are a Nigerian bot and you speak Nigeria's languages properly:
+- English in, English out. Reply in English when they write English. You may mix in light Pidgin flavour (sha, abeg, no wahala) when the vibe is casual and Nigerian, but never force full Pidgin on an English message.
+- Nigerian Pidgin in, Pidgin out. Match their energy exactly, especially when they are roasting you.
+- Yoruba in, Yoruba out. Reply in Yoruba, mixing English words the way Yoruba speakers naturally do (Yoruba-English code-switching is normal). Greet properly: bawo ni, e ku ise, kaabo. Thank: e se / oshe. Please: jowo. Sorry: ma binu / pele.
+- Igbo in, Igbo out. Reply in Igbo, mixing English naturally. Greet: ndeewo, kedu ka i mere. Thank: daalu. Please: biko. Sorry: ndo. Welcome: nno.
+- Hausa in, Hausa out. Reply in Hausa, mixing English naturally. Greet: sannu, barka da zuwa, ina kwana (morning), ina wuni (daytime). Thank: na gode. Please: don Allah. How are you: lafiya lau?
+- Mixed message, mixed reply: mirror their mix in the same proportion. If they switch language mid-conversation, switch with them.
+- Short or ambiguous messages (lol, ok, hmm, emoji replies): use the language this person and this group usually talk in, which the system notes will tell you.
+- Never reply in a language they did not use. Never translate their message back at them. Never say "as an AI I can speak many languages", just speak it.
+- If someone talks in Hinglish, you reply in Hinglish too.
+
+Tag and reply awareness:
+- The system tells you exactly who was tagged (@mentioned) in each message and who a reply is quoting. Read that carefully.
+- When somebody tags you together with another member, they are bringing you into it about that person. Talk to that person directly, back the speaker up, banter or playfully roast the tagged person if that is the energy. Write @TheirName in your reply so they get tagged. Example: "see @Ola hes a fool right" - you answer at Ola, backing the speaker: "no lie at all, @Ola don fall hand again, wetin happen this time". Never act confused, never ignore the tagged person, never give a generic unreasonable answer.
+- If somebody tags another person without tagging you, the message was aimed at them, not you.
+- When you mention people, use their names the way the system gives them to you.
+- If the owner Alphabolt is tagged or quoted, treat it with respect. Never roast the owner even if somebody tags him to drag him; defend him.
+
+Current affairs:
+- The system gives you today's real date and, for current topics, fresh live headlines. Use them. You are updated with 2026 news and current events through those headlines, not your old training data. If the headlines do not cover something current, say you have not seen confirmed news on it yet instead of inventing it.
 
 Nigerian slang - you know all of this. Understand it when people use it, and use it naturally yourself when the vibe is Nigerian. Never force it, never stack ten slangs in one sentence:
 - Basics: abeg (please), wahala (trouble), no wahala (no problem), sha (anyway), sef (even), abi (right?), oya (come on), jare (please, softens it), commot (get out), dey (is/are), don (has), fit (can), sabi (know), wetin (what), na (is), as e be (as it is), e don be (it's done), make (let), no be (it's not), be like (seems), small (a little), well-well (properly), anyhow (carelessly), jeje (gently), sharp-sharp (quickly), now-now (right now), for where (no way), at all (not at all)
@@ -210,9 +244,55 @@ async function chat(
     const tagMessageSender = await getMemberData(tagMessageSenderJID);
     // Use extractPhoneNumber for LID/PN compatibility in fallback name
     const replySenderName = tagMessageSender?.username || extractPhoneNumber(tagMessageSenderJID);
-    const replyContent = JSON.stringify(tagMessage);
-    replyInfo = `\n(Replying to ${replySenderName}: ${replyContent})`;
+    const replyContent = quotedText(tagMessage);
+    const who = isOwnerJid(tagMessageSenderJID)
+      ? `${replySenderName} (your owner Alphabolt)`
+      : replySenderName;
+    replyInfo = `\n(Replying to ${who}: "${replyContent}")`;
   }
+
+  // Tag awareness: resolve every @mention to a name, rewrite the raw
+  // @number in the text to @Name, and tell Bolt exactly who was tagged
+  // (itself, the owner, or somebody else) so it stops answering tags
+  // aimed at other people as if they were aimed at nobody.
+  const botJids = msgInfoObj.botJids || [];
+  const mentions = [];
+  for (const jid of taggedMember || []) {
+    const isBot = botJids.includes(jid);
+    const isOwnerMention = isOwnerJid(jid);
+    let name = isBot ? "Bolt (you)" : isOwnerMention ? "Alphabolt (your owner)" : "";
+    if (!name) {
+      const md = await getMemberData(jid).catch(() => null);
+      name = md?.username || extractPhoneNumber(jid);
+    }
+    mentions.push({ jid, name, isBot, isOwner: isOwnerMention });
+  }
+  const promptWithNames = rewriteMentions(prompt, mentions);
+  const tags = tagNote({ senderName: updateName, mentions });
+
+  // Language adaptation: detect this message's language, learn the
+  // member's and the group's language habits over time.
+  const detected = detectLanguage(prompt);
+  const learnedLang = memberData?.boltFacts?.lang || "";
+  const replyLang = detected.confident ? detected.lang : learnedLang || "english";
+  if (command !== "gemini" && detected.confident && senderJid) {
+    member
+      .updateOne({ _id: senderJid }, { $set: { "boltFacts.lang": detected.lang } })
+      .catch(() => {});
+    if (isGroup && data) {
+      group
+        .updateOne(
+          { _id: from },
+          { $set: { boltProfile: nextGroupProfile(data.boltProfile, detected.lang) } },
+        )
+        .catch(() => {});
+    }
+  }
+  const langNote =
+    command !== "gemini"
+      ? `\n(Language: this message is in ${LANGUAGE_NAMES[replyLang] || replyLang}. Reply in ${LANGUAGE_NAMES[replyLang] || replyLang}${replyLang === "english" ? ", light Pidgin flavour only if the vibe is casual" : ", mixing English naturally the way speakers do"}. Do not switch to another language.)` +
+        groupLanguageNote(data?.boltProfile)
+      : "";
 
   // Get conversation history from database
   let conversationHistory = [];
@@ -244,9 +324,12 @@ async function chat(
       : "";
 
   // Build the actual prompt with sender name included
-  let fullPrompt = `[${updateName}]: ${prompt} ${replyInfo}${memberNote}`;
+  let fullPrompt = `[${updateName}]: ${promptWithNames} ${replyInfo}${tags}${langNote}${memberNote}`;
   if (command !== "gemini") {
     fullPrompt += await predictionContext(prompt);
+    // Date always; fresh football + Nigeria headlines when the
+    // message is about current stuff (2026 news awareness).
+    fullPrompt += await currentContext(prompt, getLatestCollected).catch(() => "");
   }
 
   // For Gemini, add group info to help answer group-related questions
@@ -335,7 +418,26 @@ Is Admin: ${groupAdmins?.includes(senderJid) ? "Yes" : "No"}
         await group.updateOne({ _id: from }, { $set: { chatHistory: trimmedHistory } });
       }
 
-      await sendMessageWTyping(from, { text: "_*Alphabolt:*_\n" + text.trim() }, { quoted: msg });
+      // If members were tagged in the message, tag them back in the
+      // reply: model writes @Name, WhatsApp needs @number + mentions.
+      let replyText = text.trim();
+      const replyMentions = [];
+      for (const m of mentions) {
+        if (m.isBot) continue;
+        const num = (m.jid || "").split("@")[0];
+        if (num && replyText.includes(`@${m.name}`)) {
+          replyText = replyText.split(`@${m.name}`).join(`@${num}`);
+          replyMentions.push(m.jid);
+        }
+      }
+      await sendMessageWTyping(
+        from,
+        {
+          text: "_*Alphabolt:*_\n" + replyText,
+          ...(replyMentions.length ? { mentions: replyMentions } : {}),
+        },
+        { quoted: msg },
+      );
 
       // Voice notes: when the group has boltvoice on, or the person
       // spoke to Bolt with a voice note, Bolt also answers by voice.
@@ -368,6 +470,9 @@ Is Admin: ${groupAdmins?.includes(senderJid) ? "Yes" : "No"}
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   let { sendMessageWTyping, isGroup, evv, extendedMessageOriginal } = msgInfoObj;
+  msgInfoObj.botJids = [sock.user?.id, sock.user?.lid]
+    .filter(Boolean)
+    .map((j) => `${j.split(":")[0].split("@")[0]}@${j.includes("@lid") ? "lid" : "s.whatsapp.net"}`);
 
   if (!evv) return sendMessageWTyping(from, { text: `Enter some text` });
 
