@@ -14,7 +14,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 │ buymeamalt.com/@alphabolt
 │
 │ *⭐ Get your own bot*
-│ github.com/WealthFinanceT/
+│ github.com/Alphaboltt/
 │ alphabolt-whatsapp-bot
 ╰───────────────────────────`;
 

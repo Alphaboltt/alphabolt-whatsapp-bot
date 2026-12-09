@@ -4,9 +4,9 @@
 
 **Your WhatsApp, supercharged.** A free, open-source WhatsApp bot with group games, football live scores and news, an AI chatbot that speaks your language, stickers, downloads, and a full admin dashboard. It runs on your own WhatsApp number, from your own deployment. Alphabolt built it, owns it, and runs the live copy on his own number every day.
 
-[![GitHub stars](https://img.shields.io/github/stars/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=7C3AED)](https://github.com/WealthFinanceT/alphabolt-whatsapp-bot/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=A855F7)](https://github.com/WealthFinanceT/alphabolt-whatsapp-bot/forks)
-[![License](https://img.shields.io/github/license/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=25D366)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Alphaboltt/alphabolt-whatsapp-bot?style=for-the-badge&color=7C3AED)](https://github.com/Alphaboltt/alphabolt-whatsapp-bot/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/Alphaboltt/alphabolt-whatsapp-bot?style=for-the-badge&color=A855F7)](https://github.com/Alphaboltt/alphabolt-whatsapp-bot/forks)
+[![License](https://img.shields.io/github/license/Alphaboltt/alphabolt-whatsapp-bot?style=for-the-badge&color=25D366)](LICENSE)
 
 ![What the bot does in your group](assets/showcase.svg)
 
@@ -14,9 +14,9 @@
 
 **Deploy your own copy in minutes** (details and every host in [DEPLOYMENT.md](DEPLOYMENT.md)):
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
-[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
-[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&builder=dockerfile&repository=github.com/WealthFinanceT/alphabolt-whatsapp-bot&branch=main&name=alphabolt-whatsapp-bot&ports=8000%3Bhttp%3B%2F&env[MONGODB_KEY]=&env[MY_NUMBER]=&env[BOT_NUMBER]=&env[PREFIX]=-&env[ADMIN_PASSWORD]=&env[GROQ_API_KEY]=)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Alphaboltt/alphabolt-whatsapp-bot)
+[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/Alphaboltt/alphabolt-whatsapp-bot)
+[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&builder=dockerfile&repository=github.com/Alphaboltt/alphabolt-whatsapp-bot&branch=main&name=alphabolt-whatsapp-bot&ports=8000%3Bhttp%3B%2F&env[MONGODB_KEY]=&env[MY_NUMBER]=&env[BOT_NUMBER]=&env[PREFIX]=-&env[ADMIN_PASSWORD]=&env[GROQ_API_KEY]=)
 
 If this bot runs your group, star the repo so other people can find it. ⭐
 
@@ -141,7 +141,7 @@ Do not deploy the bot on Vercel: Vercel runs short lived serverless
 functions, and the bot needs one long lived process holding a persistent
 WhatsApp connection. Only the static website runs on Vercel.
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2FWealthFinanceT%2Falphabolt-whatsapp-bot&envs=MONGODB_KEY%2CMY_NUMBER%2CBOT_NUMBER%2CPREFIX%2CSESSION_SECRET%2CADMIN_PASSWORD%2CGROQ_API_KEY&optionalEnvs=GROQ_API_KEY&MONGODB_KEYDesc=MongoDB%20connection%20string%20%28free%20MongoDB%20Atlas%20cluster%20works%29&MY_NUMBERDesc=Owner%20WhatsApp%20number%28s%29%2C%20country%20code%20%2B%20digits%2C%20comma-separated&BOT_NUMBERDesc=The%20WhatsApp%20number%20the%20bot%20runs%20on&PREFIXDesc=Command%20prefix%20%28default%20-%29&SESSION_SECRETDesc=Any%20long%20random%20string%20that%20signs%20dashboard%20logins&ADMIN_PASSWORDDesc=Dashboard%20password%20%28used%20to%20pair%20your%20number%29&GROQ_API_KEYDesc=Free%20Groq%20API%20key%20for%20the%20AI%20chatbot%20%28console.groq.com%20%3E%20API%20Keys%29)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2FAlphaboltt%2Falphabolt-whatsapp-bot&envs=MONGODB_KEY%2CMY_NUMBER%2CBOT_NUMBER%2CPREFIX%2CSESSION_SECRET%2CADMIN_PASSWORD%2CGROQ_API_KEY&optionalEnvs=GROQ_API_KEY&MONGODB_KEYDesc=MongoDB%20connection%20string%20%28free%20MongoDB%20Atlas%20cluster%20works%29&MY_NUMBERDesc=Owner%20WhatsApp%20number%28s%29%2C%20country%20code%20%2B%20digits%2C%20comma-separated&BOT_NUMBERDesc=The%20WhatsApp%20number%20the%20bot%20runs%20on&PREFIXDesc=Command%20prefix%20%28default%20-%29&SESSION_SECRETDesc=Any%20long%20random%20string%20that%20signs%20dashboard%20logins&ADMIN_PASSWORDDesc=Dashboard%20password%20%28used%20to%20pair%20your%20number%29&GROQ_API_KEYDesc=Free%20Groq%20API%20key%20for%20the%20AI%20chatbot%20%28console.groq.com%20%3E%20API%20Keys%29)
 
 Every deployment needs the same four things: Bun, a MongoDB database
 (a free MongoDB Atlas cluster is enough), the environment variables
