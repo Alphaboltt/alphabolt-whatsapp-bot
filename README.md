@@ -1,78 +1,82 @@
-![Alphabolt logo](assets/logo.svg)
+![Alphabolt banner](assets/banner.svg)
 
 # Alphabolt WhatsApp Bot
 
-![Alphabolt banner](assets/banner.svg)
+**Your WhatsApp, supercharged.** A free, open-source WhatsApp bot with group games, football live scores and news, an AI chatbot that speaks your language, stickers, downloads, and a full admin dashboard. It runs on your own WhatsApp number, from your own deployment. Alphabolt built it, owns it, and runs the live copy on his own number every day.
 
-Your WhatsApp, supercharged. One bot for stickers, group games, downloads,
-football news and live scores, auto contact saving, an AI chatbot, and a
-full admin dashboard. It runs on your own WhatsApp number, from your own
-deployment. Alphabolt built it, owns it, and runs the live copy on his own
-number.
+[![GitHub stars](https://img.shields.io/github/stars/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=7C3AED)](https://github.com/WealthFinanceT/alphabolt-whatsapp-bot/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=A855F7)](https://github.com/WealthFinanceT/alphabolt-whatsapp-bot/forks)
+[![License](https://img.shields.io/github/license/WealthFinanceT/alphabolt-whatsapp-bot?style=for-the-badge&color=25D366)](LICENSE)
 
-161 command files, 291 command names including aliases. Send `-help` to
-the bot for the full list. The test suite checks these counts, so this
-number stays honest.
+![What the bot does in your group](assets/showcase.svg)
+
+161 command files, 291 command names including aliases. Send `-help` to the bot for the full list. The test suite checks these counts, so this number stays honest.
+
+**Deploy your own copy in minutes** (details and every host in [DEPLOYMENT.md](DEPLOYMENT.md)):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
+[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
+[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&builder=dockerfile&repository=github.com/WealthFinanceT/alphabolt-whatsapp-bot&branch=main&name=alphabolt-whatsapp-bot&ports=8000%3Bhttp%3B%2F&env[MONGODB_KEY]=&env[MY_NUMBER]=&env[BOT_NUMBER]=&env[PREFIX]=-&env[ADMIN_PASSWORD]=&env[GROQ_API_KEY]=)
+
+If this bot runs your group, star the repo so other people can find it. ⭐
+
+## Why people deploy Alphabolt
+
+- **Football groups run themselves.** Live goal, card, half-time and full-time posts across 8 leagues, football news as it lands, goal videos, and a football quiz with club picks and leaderboards.
+- **Games keep groups alive.** Word game, Nigeria quiz, trivia, tic-tac-toe, word chain, Who Am I, Most Likely To, love calculator, all with per-group leaderboards.
+- **Bolt actually understands the chat.** Tag Bolt and a member together and he knows who you are talking about, backs you up, and banters the tagged person by name. He replies in English, Pidgin, Yoruba, Igbo or Hausa, reads stickers, sends voice notes, and roasts back when roasted.
+- **It is honest software.** No fake claims in this README, counts checked by tests, limits stated plainly below.
 
 ## Features
 
-### Stickers and media
+### Football
+- Live scores for **8 leagues**: Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League and Saudi Pro League
+- Kickoff, goal and scorer, yellow and red cards, missed penalties, half-time, full-time and disallowed goals, posted to your groups as they happen
+- `-scores` for today's matches, `-fixtures` for the next 3 days (or 7 days for one league)
+- Football news from BBC, Sky and ESPN, plus Fabrizio Romano, David Ornstein and Ben Jacobs, posted as new stories land
+- Goal videos and full-time highlights from official club and league channels only
 
+### Group games
+- `-quiz` football quiz: players join, pick the club they support, then take turns. Abbreviations count (CR7, Man Utd, PSG, Barca), spelling must be right, questions never repeat in your group
+- `-naijaquiz` Nigeria quiz: 100 questions, 25 each on politics, food, culture and general knowledge
+- `-wordgame` word game: random letter, minimum length rises as rounds go on, points for length, bonus for the longest word
+- `-wordchain`, `-trivia`, `-gquiz`, `-ttt` tic-tac-toe, `-whoami`, `-mostlikely`, `-love` love calculator
+- `-quiz top` and `-wordgame top` show the all-time group leaderboards
+
+### Bolt, the AI chatbot
+- Answers in DMs, and in groups when tagged, replied to, or when a message starts with "bolt"
+- Tag awareness: tag Bolt and a member together and he addresses that member by name
+- Language aware: English in, English out; Pidgin, Yoruba, Igbo or Hausa in, same language back, and he learns each person's language over time
+- Knows today's date and pulls fresh headlines when you ask about news, instead of inventing them
+- Reads stickers, sends voice notes, and `-roast` is a proper Pidgin roast battle, not a compliment
+- Runs on a free Groq key, with Gemini and other fallbacks. See `.env.example`
+
+### Stickers and media
 - `-sticker` turns any image or video into a sticker
 - `-audiosticker` (alias `-soundsticker`) makes stickers with sound, from videos
 - `-steal` rebrands a sticker with your own pack name
-- `-attp` makes animated text stickers
-
-### Group games
-
-- `-quiz` football quiz: players join, pick the club they support, then take turns, 20 questions each
-- `-naijaquiz` Nigeria quiz: 100 questions, 25 each on politics, food, culture and random general knowledge
-- `-wordgame` word game: the bot gives a random letter, any real word starting with it counts, last one standing wins
-- `-wordchain`, `-trivia`, `-gquiz`, `-ttt` tic-tac-toe, `-whoami`, `-mostlikely`, `-love` love calculator
-- `-quiz top` and `-wordgame top` show the all time group leaderboards
-
-### Football
-
-- Live scores for the top five European leagues, posted to your groups as matches happen
-- Football news from BBC, Sky and ESPN, plus Fabrizio Romano, David Ornstein and Ben Jacobs, posted as new stories land
-- Goal videos and full time highlights from official club and league channels only
-
-### Smart contacts
-
-- `-contactsave on` saves new DM senders to Google Contacts automatically, tagged so you know where they came from (owner only)
+- `-attp` makes animated text stickers, `-emojimix` mixes two emojis into one sticker
+- `-vv` reveals view-once media for the owner, anti-delete re-posts deleted messages where the group turns it on
 
 ### Downloads and everyday tools
-
 - YouTube, Instagram, Twitter/X and Reddit downloads, straight into the chat
-- Lyrics, translation, weather, reminders, Wikipedia, memes, text to speech, and more
+- `-apk` app downloads, `-hymn` with 367 hymns, `-truecaller` number lookup, lyrics, translation, weather, reminders, Wikipedia, memes, text to speech, and more
 
-### AI chatbot
-
-Bolt answers in DMs, and in groups when tagged, replied to, or when a
-message starts with "bolt". It runs on Groq, with Gemini as backup. See
-`.env.example` for the keys.
+### Smart contacts
+- `-contactsave on` saves new DM senders to Google Contacts automatically, tagged so you know where they came from (owner only)
 
 ### Group management
-
-- Welcome messages, group rules, warnings, anti link and anti badword protection, rank and XP, message counts
-- Per group feature toggles, so every group runs the way its admins want
+- Welcome messages, group rules, warnings, anti-link and anti-badword protection, rank and XP, message counts
+- Per-group feature toggles, so every group runs the way its admins want
 
 ### Languages
-
-The bot replies in English, Hausa, French, Spanish, Portuguese or Hindi.
-Set it per group or per person with `-language`. See
-[LANGUAGE-SYSTEM.md](LANGUAGE-SYSTEM.md).
+The bot replies in English, Hausa, French, Spanish, Portuguese or Hindi. Set it per group or per person with `-language`. See [LANGUAGE-SYSTEM.md](LANGUAGE-SYSTEM.md).
 
 ### Plugins
-
-Add your own commands without touching core code and without restarting.
-Install from a trusted source only, with an owner confirm step and a
-checksum check on every load. See [PLUGIN-SYSTEM.md](PLUGIN-SYSTEM.md).
+Add your own commands without touching core code and without restarting. Install from a trusted source only, with an owner confirm step and a checksum check on every load. See [PLUGIN-SYSTEM.md](PLUGIN-SYSTEM.md).
 
 ### Admin dashboard
-
-Pair, monitor, broadcast, and manage groups, members, plugins, session
-backups and languages from a web panel. See [DASHBOARD.md](DASHBOARD.md).
+Pair, monitor, broadcast, and manage groups, members, plugins, session backups and languages from a web panel. See [DASHBOARD.md](DASHBOARD.md).
 
 ## Quick start
 
@@ -131,19 +135,13 @@ guard that refuses backups from a different device. Full detail is in
 ## Deploy it yourself
 
 These buttons deploy your own copy on your own WhatsApp number.
-Alphabolt runs the live bot on Render. Full detail for every host,
+Alphabolt runs the live bot on his own server. Full detail for every host,
 including VPS and free panels, lives in [DEPLOYMENT.md](DEPLOYMENT.md).
 Do not deploy the bot on Vercel: Vercel runs short lived serverless
 functions, and the bot needs one long lived process holding a persistent
 WhatsApp connection. Only the static website runs on Vercel.
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https%3A%2F%2Fgithub.com%2FWealthFinanceT%2Falphabolt-whatsapp-bot&envs=MONGODB_KEY%2CMY_NUMBER%2CBOT_NUMBER%2CPREFIX%2CSESSION_SECRET%2CADMIN_PASSWORD%2CGROQ_API_KEY&optionalEnvs=GROQ_API_KEY&MONGODB_KEYDesc=MongoDB%20connection%20string%20%28free%20MongoDB%20Atlas%20cluster%20works%29&MY_NUMBERDesc=Owner%20WhatsApp%20number%28s%29%2C%20country%20code%20%2B%20digits%2C%20comma-separated&BOT_NUMBERDesc=The%20WhatsApp%20number%20the%20bot%20runs%20on&PREFIXDesc=Command%20prefix%20%28default%20-%29&SESSION_SECRETDesc=Any%20long%20random%20string%20that%20signs%20dashboard%20logins&ADMIN_PASSWORDDesc=Dashboard%20password%20%28used%20to%20pair%20your%20number%29&GROQ_API_KEYDesc=Free%20Groq%20API%20key%20for%20the%20AI%20chatbot%20%28console.groq.com%20%3E%20API%20Keys%29)
-
-[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/WealthFinanceT/alphabolt-whatsapp-bot)
-
-[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&builder=dockerfile&repository=github.com/WealthFinanceT/alphabolt-whatsapp-bot&branch=main&name=alphabolt-whatsapp-bot&ports=8000%3Bhttp%3B%2F&env[MONGODB_KEY]=&env[MY_NUMBER]=&env[BOT_NUMBER]=&env[PREFIX]=-&env[ADMIN_PASSWORD]=&env[GROQ_API_KEY]=)
 
 Every deployment needs the same four things: Bun, a MongoDB database
 (a free MongoDB Atlas cluster is enough), the environment variables
@@ -185,9 +183,26 @@ secret value in a chat, an issue or a screenshot.
 - Database and session storage: [DATABASE-AND-SESSION-STORAGE.md](DATABASE-AND-SESSION-STORAGE.md)
 - Dashboard: [DASHBOARD.md](DASHBOARD.md)
 
+## FAQ
+
+**Is it free?**
+Yes. The bot is open source and free to deploy. You need a host that stays awake and a free MongoDB Atlas cluster. Some hosts have free tiers that sleep when idle, which disconnects WhatsApp, so an always-on plan or a small VPS is better for real use.
+
+**Will my number get banned?**
+It can. This bot connects through WhatsApp's linked-device system, which WhatsApp does not officially support for bots. Alphabolt runs it on his own number and accepts that risk. Use a number you can afford to lose, do not spam, and do not message people who have not contacted you.
+
+**Do I need to know how to code?**
+No. Use a deploy button above, fill in the environment variables, pair your number from the dashboard or pair page, and send `-help`.
+
+**How do I update my copy?**
+Pull the latest code from this repo and restart. Your session and group data live in MongoDB, so updates do not unpair your number.
+
+**Where do I get help?**
+Open an issue on this repo, or check the guides below. Never paste your session ID, `.env` values or pairing codes in an issue or screenshot.
+
 ## Support
 
-Enjoying the bot? Support Alphabolt here: https://buymeamalt.com/@alphabolt
+Enjoying the bot? Star the repo, share it with a group admin, or support Alphabolt here: https://buymeamalt.com/@alphabolt
 
 ## License
 

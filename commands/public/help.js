@@ -133,7 +133,7 @@ ${list.map(line).join("\n\n")}
   const footer = `
 💡 *${t("menu.helpHint", lang, { prefix })}*
 ❤️ ${t("menu.support", lang)} buymeamalt.com/@alphabolt
-⚡ *Alphabolt Bot*`;
+⚡ *Alphabolt Bot* · github.com/WealthFinanceT/alphabolt-whatsapp-bot`;
 
   // Commands grouped by section (Queen-Riam menu sections, Phase 1).
   // Owner section is hidden from non-owners. Order follows SECTION_ORDER.

@@ -12,6 +12,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 │
 │ *🍺 Support*
 │ buymeamalt.com/@alphabolt
+│
+│ *⭐ Get your own bot*
+│ github.com/WealthFinanceT/
+│ alphabolt-whatsapp-bot
 ╰───────────────────────────`;
 
   await sendMessageWTyping(from, { text }, { quoted: msg });
