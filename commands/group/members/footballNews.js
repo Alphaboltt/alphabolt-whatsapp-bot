@@ -33,7 +33,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     `${prefix}fnews rumour on | off\n` +
     `${prefix}fnews breaking on | off\n` +
     `${prefix}fnews category <name> on | off\n` +
-    `${prefix}fnews limit <1-50> — max posts per hour\n` +
+    `${prefix}fnews limit <1-6> — max posts per hour (hard cap 6)\n` +
     `${prefix}fnews test — send a test card here\n` +
     `${prefix}fnews refresh — check sources now`;
 
@@ -55,22 +55,18 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       `⚽ *Football News Engine*\n━━━━━━━━━━━━━━━━\n` +
         `Status: ${s.enabled ? "✅ ON" : "❌ OFF"}\n` +
         `Sources: ${s.sourcesOk}/${s.sourcesTotal} healthy\n` +
-        `Polling: publications every ${s.pollMs / 1000}s, journalists every ${s.journalistMs / 60000}min\n` +
+        `Polling: 3 Telegram channels every ${s.pollMs / 1000}s\n` + `Anti-spam: max ${s.antiSpam.maxCardsPer5Min} cards/5min, ${s.antiSpam.minCardGapMs / 60000}min between cards, ${s.antiSpam.hardMaxPerHour}/hour/group\n` +
         `Last check: ${s.lastPollAt ? watTime(s.lastPollAt) + " WAT" : "not yet"}\n` +
         `Posted today: ${s.postedToday}\n` +
-        `X API (journalists): ${s.xApi}${last}${failing}`,
+        `${last}${failing}`,
     );
   }
 
   if (sub === "sources" || sub === "source-status") {
     const s = getSourceStatus();
-    const pubs = s.active.filter((x) => x.kind === "publication");
-    const journos = s.active.filter((x) => x.kind === "journalist");
     const line = (x) => `${x.ok ? "✅" : x.failures ? "❌" : "⏳"} ${x.name}${x.failures ? ` (${x.failures} fails)` : ""}`;
     return reply(
-      `📰 *News Sources*\n━━━━━━━━━━━━━━━━\n*Publications (${pubs.length}):*\n${pubs.map(line).join("\n")}\n\n` +
-        `*Journalists (${journos.length}, via Google News${s.xApi === "active" ? " + X API" : ""}):*\n${journos.map(line).join("\n")}\n\n` +
-        `*Pending (no public feed):*\n${s.inactive.map((x) => `⏸️ ${x.name} — ${x.reason}`).join("\n")}`,
+      `📰 *News Sources (Telegram only)*\n━━━━━━━━━━━━━━━━\n${s.active.map(line).join("\n")}`,
     );
   }
 
@@ -148,7 +144,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 
   if (sub === "limit") {
     const n = parseInt(args[1], 10);
-    if (!Number.isFinite(n) || n < 1 || n > 50) return reply(`Usage: ${prefix}fnews limit <1-50>`);
+    if (!Number.isFinite(n) || n < 1 || n > 6) return reply(`Usage: ${prefix}fnews limit <1-6> (hard cap 6/hour)`);
     await setSettings({ maxPerHour: n });
     return reply(`⏱️ Max news posts per hour for this group: *${n}*`);
   }
@@ -170,7 +166,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
 export default () => ({
   cmd: ["fnews", "footballnews", "footynews"],
   section: "football",
-  desc: "Football news engine: latest headlines, engine status/sources, and owner controls for automatic news in this group (on/off, rumours, categories, limits).",
+  desc: "Football news from Vetland, Fabrizio Romano and David Ornstein on Telegram only: latest headlines, engine status/sources, and owner controls for automatic news in this group (on/off, rumours, categories, limits).",
   usage: "fnews [status|sources|latest|category|settings|on|off|rumour on|off|breaking on|off|limit <n>|test|refresh]",
   handler,
 });

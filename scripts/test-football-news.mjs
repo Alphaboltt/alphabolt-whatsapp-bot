@@ -10,8 +10,7 @@ import {
   extractPlayer,
   isTop5,
 } from "../features/newsClassify.js";
-import { parseRss, articleId, buildTestCard } from "../features/footballNews.js";
-import { PUBLICATIONS, JOURNALISTS, journalistFeeds } from "../features/newsSources.js";
+import { parseTelegramChannel, isSpamPost, cleanPostText, TELEGRAM_CHANNELS, storySimilarity, articleId, buildTestCard } from "../features/footballNews.js";
 
 let pass = 0;
 let fail = 0;
@@ -25,24 +24,33 @@ const check = (name, cond) => {
   }
 };
 
-console.log("== RSS parsing ==");
-const fixture = `<?xml version="1.0"?><rss><channel>
-<item><title><![CDATA[Arsenal confirm signing of striker]]></title>
-<link>https://example.com/story/1?utm_source=rss</link>
-<guid isPermaLink="false">abc-123</guid>
-<pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate>
-<description><![CDATA[Arsenal have completed the signing of the striker on a long-term deal, the club confirmed.]]></description>
-<media:thumbnail width="240" url="https://img.example.com/a.jpg"/></item>
-<item><title>Broken item without link</title></item>
-</channel></rss>`;
-const parsed = parseRss(fixture, { name: "Test", id: "test" });
-check("parses 1 valid item, skips broken one", parsed.length === 1);
-check("title decoded", parsed[0].title === "Arsenal confirm signing of striker");
-check("image extracted", parsed[0].image === "https://img.example.com/a.jpg");
-check("guid extracted", parsed[0].guid === "abc-123");
-check("articleId prefers guid", articleId(parsed[0]) === "abc-123");
+console.log("== Telegram channel parsing (only sources, 2026-12-10) ==");
+check("exactly 3 channels", TELEGRAM_CHANNELS.length === 3);
+check("channel names", TELEGRAM_CHANNELS.map((c) => c.channel).join(",") === "vetland_sports_football1,FabrizioRomanoTG,David_Ornstein");
+const fixture = `
+<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="FabrizioRomanoTG/69203">
+<div class="tgme_widget_message_text">🟣🔵 Official, confirmed. Unai Emery signs new long term deal at Aston Villa valid until June 2031. https://t.co/3UVWd1Y2WB — Fabrizio Romano (@FabrizioRomano) Dec 10, 2026</div>
+<time datetime="2026-12-10T11:08:22+00:00">11:08</time></div></div>
+<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="FabrizioRomanoTG/69204">
+<div class="tgme_widget_message_text">🚨 Join our channel for betting tips and promo code WINNER, subscribe now for free bets every day!</div>
+<time datetime="2026-12-10T11:10:00+00:00">11:10</time></div></div>
+<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="FabrizioRomanoTG/69205">
+<div class="tgme_widget_message_text">⚽🔥🔥🔥</div>
+<time datetime="2026-12-10T11:11:00+00:00">11:11</time></div></div>`;
+const parsed = parseTelegramChannel(fixture, TELEGRAM_CHANNELS[1]);
+check("parses 1 real post, skips ad + emoji-only", parsed.length === 1);
+check("source label is channel", parsed[0].source === "@FabrizioRomanoTG");
+check("link is original post", parsed[0].link === "https://t.me/FabrizioRomanoTG/69203");
+check("guid is telegram post id", parsed[0].guid === "telegram:FabrizioRomanoTG/69203");
+check("t.co and attribution stripped", !parsed[0].title.includes("t.co") && !parsed[0].title.includes("@FabrizioRomano"));
+check("articleId prefers guid", articleId(parsed[0]) === "telegram:FabrizioRomanoTG/69203");
 check("articleId falls back to canonical url", articleId({ link: "https://example.com/s/1?utm_medium=x#frag" }) === "https://example.com/s/1");
 check("canonicalUrl strips tracking", canonicalUrl("https://example.com/a/?utm_source=x&fbclid=y") === "https://example.com/a");
+check("spam: betting promo", isSpamPost("Join our channel for betting tips, promo code WINNER, subscribe now for free bets!"));
+check("spam: emoji only", isSpamPost("⚽🔥🔥🔥"));
+check("spam: full time score post", isSpamPost("FULL TIME: Arsenal 2-4 Real Madrid. Real Madrid beat Arsenal for the first time in history tonight."));
+check("not spam: real news", !isSpamPost("Official, confirmed. Unai Emery signs new long term deal at Aston Villa valid until June 2031."));
+check("cleanPostText strips signature", cleanPostText("Arsenal have failed to win in six games in all competitions this season. @vetland_sports_football1").endsWith("season."));
 
 console.log("== Duplicate detection ==");
 const t1 = headlineTokens("Arsenal confirm signing of striker Viktor Gyokeres");
@@ -51,6 +59,13 @@ const t3 = headlineTokens("Liverpool beat Chelsea in Premier League thriller");
 check("same story, different wording -> similar", sameStory(t1, t2));
 check("different stories -> not similar", !sameStory(t1, t3));
 check("similarity is 0..1", tokenSimilarity(t1, t2) > 0.5 && tokenSimilarity(t1, t2) <= 1);
+const emeryA = headlineTokens(cleanPostText("Official, confirmed. Unai Emery signs new long term deal at Aston Villa valid until June 2031."));
+const emeryB = headlineTokens(cleanPostText("OFFICIAL | Unai Emery has signed a new long term contract with Aston Villa, the club have announced."));
+check("same Emery story across channels dedupes at 0.38", storySimilarity(emeryA, emeryB) >= 0.38);
+const emeryLiveA = headlineTokens(cleanPostText("🚨🇪🇸 OFFICIAL | Unai Emery (54) has signed a new long term contract with Aston Villa! Statement: Since arriving at Villa Park in 2022, Unai has transformed the Club"));
+const emeryLiveB = headlineTokens(cleanPostText("Official, confirmed. Unai Emery signs new long term deal at Aston Villa valid until June 2031."));
+check("live Emery long-vs-short dedupes by containment", storySimilarity(emeryLiveA, emeryLiveB) >= 0.38);
+check("different stories stay separate", storySimilarity(headlineTokens("Arsenal confirm signing of striker Gyokeres"), headlineTokens("Liverpool beat Chelsea in Premier League thriller")) < 0.38);
 
 console.log("== Credibility ==");
 check("confirmed language", classifyCredibility({ title: "Arsenal confirm signing of striker", desc: "" }) === "confirmed");
@@ -83,17 +98,11 @@ check("Turkish club filtered", !isTop5({ title: "Galatasaray agree deal for stri
 check("MLS filtered", !isTop5({ title: "MLS to replace conferences with five divisions" }, classifyCategory({ title: "MLS to replace conferences with five divisions", desc: "" }, "news")));
 check("generic filtered", !isTop5({ title: "Fifpro calls for post-season rest period" }, classifyCategory({ title: "Fifpro calls for post-season rest period", desc: "" }, "news")));
 
-console.log("== Sources ==");
-check("14 publications", PUBLICATIONS.length === 14);
-check("18 journalists", JOURNALISTS.length === 18);
-check("journalist feeds built", journalistFeeds().length === 18 && journalistFeeds()[0].url.includes("news.google.com"));
-check("all publication urls https", PUBLICATIONS.every((p) => p.url.startsWith("https://")));
-
 console.log("== Formatting ==");
 const card = await buildTestCard();
 check("card has header", card.includes("FOOTBALL NEWS"));
 check("card has source + status", card.includes("*Source:*") && card.includes("*Status:*"));
-check("card has link + footer", card.includes("Read Full Story") && card.includes("FOOTBALL NEWS UPDATE"));
+check("card has original post link + footer", card.includes("Original post") && card.includes("t.me/FabrizioRomanoTG") && card.includes("FOOTBALL NEWS UPDATE"));
 check("card under caption limit", card.length <= 1000);
 
 console.log(`\n${pass} passed, ${fail} failed`);

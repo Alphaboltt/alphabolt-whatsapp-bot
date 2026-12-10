@@ -33,7 +33,7 @@ If this bot runs your group, star the repo so other people can find it. ⭐
 - Live scores for **8 leagues**: Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League and Saudi Pro League
 - Kickoff, goal and scorer, yellow and red cards, missed penalties, half-time, full-time and disallowed goals, posted to your groups as they happen
 - `-scores` for today's matches, `-fixtures` for the next 3 days (or 7 days for one league)
-- Football news from BBC, Sky and ESPN, plus Fabrizio Romano, David Ornstein and Ben Jacobs, posted as new stories land
+- Football news from Vetland, Fabrizio Romano and David Ornstein on Telegram only, posted as new stories land
 - Goal videos and full-time highlights from official club and league channels only
 
 ### Group games

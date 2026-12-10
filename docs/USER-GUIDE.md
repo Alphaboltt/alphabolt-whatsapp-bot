@@ -484,7 +484,7 @@ Usage: `-toggle <feature> on|off`. For example, `-toggle news on`.
 | `ranknotif` | Rank up notifications. |
 | `only91` | Only +91 numbers can join. |
 | `livescore` | Live football score updates (8 leagues: EPL, La Liga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, Saudi Pro League). |
-| `news` | Automated football news (BBC, Sky, ESPN, Romano, Ornstein, and more). |
+| `news` | Automated football news (Vetland, Fabrizio Romano, David Ornstein on Telegram only). |
 | `antispam` | Anti spam. 8 or more messages in 10 seconds get deleted. |
 | `antimedia` | Anti media. All images, videos, audio, stickers, and files are blocked. |
 | `antiimage` | Anti image. |

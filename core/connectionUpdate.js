@@ -2,6 +2,7 @@ import { DisconnectReason } from "baileys";
 import { escapeHtml } from "../notify/telegram.js";
 import notifyOwner from "../notify/owner.js";
 import { maybeStartAlwaysOnline, stopAlwaysOnline } from "../features/automation.js";
+import { maybeSendHealAlert } from "../features/sessionHeal.js";
 
 // Plain-English close reasons. Every entry says what happened and what the
 // owner should do next. The owner message shows this text, never a bare code.
@@ -43,6 +44,20 @@ const FATAL_CODES = new Set([
 const TRANSIENT_MESSAGE =
   "WhatsApp rejected this connection because the app version is out of date. Trying to reconnect with the current version.";
 
+// Baileys maps a WhatsApp "Stream Errored (ack)" close to status 500, the
+// same code as badSession, but the session is not corrupt: on 2026-12-10
+// the bot dropped this way roughly hourly (05:46 and 06:46 UTC in the
+// journal, with the same pattern in the watchdog restarts overnight) and
+// every restart reconnected on the untouched session. Treating it as
+// fatal left the bot dead until the watchdog restarted it ~10 minutes
+// later. So a stream error reconnects like other transient drops, capped
+// at 3 in a row so a genuinely bad session cannot loop forever; a
+// successful open resets the count.
+const STREAM_ERROR_MESSAGE =
+  "WhatsApp dropped the connection stream (temporary). Trying to reconnect.";
+const MAX_STREAM_ERROR_RECONNECTS = 3;
+let streamErrorReconnects = 0;
+
 const getConnectionUpdate = async (startSock, events, sock) => {
   const update = events;
   const { connection, lastDisconnect, qr } = update;
@@ -76,10 +91,18 @@ const getConnectionUpdate = async (startSock, events, sock) => {
       statusCode === DisconnectReason.loggedOut &&
       errorMessage.toLowerCase().includes("conflict");
 
+    const isStreamError =
+      statusCode === DisconnectReason.badSession &&
+      /stream errored/i.test(errorMessage);
+    const streamErrorRetry =
+      isStreamError && streamErrorReconnects < MAX_STREAM_ERROR_RECONNECTS;
+    if (streamErrorRetry) streamErrorReconnects += 1;
+
     const fatal =
-      FATAL_CODES.has(statusCode) || isConflict;
-    const reason =
-      statusCode === 405
+      (FATAL_CODES.has(statusCode) && !streamErrorRetry) || isConflict;
+    const reason = streamErrorRetry
+      ? STREAM_ERROR_MESSAGE
+      : statusCode === 405
         ? TRANSIENT_MESSAGE
         : CLOSE_MESSAGES[statusCode] ||
           (statusCode == null
@@ -105,14 +128,20 @@ const getConnectionUpdate = async (startSock, events, sock) => {
         `📋 <b>Reason:</b> ${escapeHtml(reason)}\n` +
         `⏳ Trying to reconnect...`,
     );
-    setTimeout(() => {
-      startSock("reconnect");
-    }, 5000);
+    setTimeout(
+      () => {
+        startSock("reconnect");
+      },
+      streamErrorRetry ? 5000 * streamErrorReconnects : 5000,
+    );
   } else if (connection === "connecting") {
     console.log("🔗 Connecting to WhatsApp...");
   } else if (connection === "open") {
+    streamErrorReconnects = 0;
     console.log("✅ Successfully connected to WhatsApp!");
     console.log("📱 Ready to receive and process messages");
+    // If the last restart was a session-key auto-heal, tell the owner.
+    maybeSendHealAlert(sock).catch(() => {});
     // Stage 5 automation: when the always-online switch is ON, mark the
     // bot available now and every 30 seconds (one timer, started once).
     try {

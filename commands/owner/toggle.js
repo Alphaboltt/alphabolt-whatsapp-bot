@@ -9,7 +9,7 @@ const FEATURES = {
   ranknotif: ["isRankNotifOn", "Rank-up notifications"],
   only91: ["is91Only", "Only +91 numbers can join"],
   livescore: ["isLiveScoreOn", "Live football score updates (top 5 leagues)"],
-  news: ["isNewsOn", "Automated football news (BBC, Sky, ESPN, Romano, Ornstein + more)"],
+  news: ["isNewsOn", "Automated football news (Vetland, Fabrizio Romano, David Ornstein on Telegram only)"],
   antispam: ["isAntiSpamOn", "Anti-spam (8+ messages in 10 seconds get deleted)"],
   antimedia: ["isAntiMediaOn", "Anti-media (all images, videos, audio, stickers, files)"],
   antiimage: ["isAntiImageOn", "Anti-image"],

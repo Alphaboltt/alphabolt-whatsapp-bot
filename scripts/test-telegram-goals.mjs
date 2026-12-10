@@ -7,6 +7,9 @@ import {
   postMatchesGoalLoose,
   scorerMatchesArabic,
   goalCaption,
+  parseGoalCaption,
+  channels,
+  ONLY_CHANNEL,
 } from "../features/telegramGoals.js";
 
 let pass = 0;
@@ -164,6 +167,27 @@ check("loose route matches Kurdish team+goalword caption", postMatchesGoalLoose(
 check("loose route rejects wrong teams", !postMatchesGoalLoose(post7194, bayernMatch, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
 check("loose route rejects stale 0-0 snapshot", !postMatchesGoalLoose(post7194, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 0, away: 0 }));
 check("loose route rejects caption without goal word", !postMatchesGoalLoose({ ...post7194, text: "تۆتنهام لە ئارسناڵ" }, tottenhamArsenal, goalKudus, goalTimeKudus, { home: 1, away: 0 }));
+
+console.log("== @Futbol_Goals_Highlights only (2026-12-10) ==");
+check("only channel is Futbol_Goals_Highlights", ONLY_CHANNEL === "Futbol_Goals_Highlights" && channels().length === 1 && channels()[0] === ONLY_CHANNEL);
+const parsed902 = parseGoalCaption("Goal l Arsenal 0-1 Real Madrid l Kylian Mbappe");
+check("structured caption parsed", parsed902?.home === "Arsenal" && parsed902?.away === "Real Madrid" && parsed902?.homeScore === 0 && parsed902?.awayScore === 1 && parsed902?.scorer === "Kylian Mbappe");
+// Real posts from yesterday, 2026-12-09 (fetched live 2026-12-10).
+const arsenalReal = { home: "Arsenal", away: "Real Madrid", homeFull: "Arsenal", awayFull: "Real Madrid" };
+const post902 = { key: "Futbol_Goals_Highlights/902", channel: ONLY_CHANNEL, postId: "902", timeMs: Date.parse("2026-12-09T20:07:00Z"), text: "Goal l Arsenal 0-1 Real Madrid l Kylian Mbappe", videoUrl: "https://cdn1.telesco.pe/file/a.mp4", durationSec: 0 };
+check("Mbappe 0-1 matches", postMatchesGoal(post902, arsenalReal, { player: "Kylian Mbappe", minute: "12'" }, post902.timeMs - 3*60000, { home: 0, away: 1 }));
+check("structured route rejects wrong score", !postMatchesGoal(post902, arsenalReal, { player: "Unknown Player", minute: "12'" }, post902.timeMs - 3*60000, { home: 0, away: 2 }));
+check("structured route rejects swapped teams", !postMatchesGoal(post902, { home: "Real Madrid", away: "Arsenal", homeFull: "Real Madrid", awayFull: "Arsenal" }, { player: "Unknown Player", minute: "12'" }, post902.timeMs - 3*60000, { home: 1, away: 0 }));
+const post904 = { ...post902, key: "Futbol_Goals_Highlights/904", postId: "904", timeMs: Date.parse("2026-12-09T20:20:41Z"), text: "Goal l Arsenal 1-2 Real Madrid l Martin Ødegaard" };
+check("Odegaard diacritic caption matches", postMatchesGoal(post904, arsenalReal, { player: "Martin Odegaard", minute: "31'" }, post904.timeMs - 3*60000, { home: 1, away: 2 }));
+const post905 = { ...post902, key: "Futbol_Goals_Highlights/905", postId: "905", timeMs: Date.parse("2026-12-09T20:31:17Z"), text: "Goal l Arsenal 1-3 Real Madrid l Real Madrid" };
+check("own-goal style scorer field still matches on teams+score", postMatchesGoal(post905, arsenalReal, { player: "William Saliba", minute: "40'" }, post905.timeMs - 3*60000, { home: 1, away: 3 }));
+const dortmundInter = { home: "Dortmund", away: "Inter", homeFull: "Borussia Dortmund", awayFull: "Inter" };
+const post921 = { ...post902, key: "Futbol_Goals_Highlights/921", postId: "921", timeMs: Date.parse("2026-12-09T22:02:57Z"), text: "Goal l Borussia Dortmund 2-1 Inter Milan l Maximilian Beier" };
+check("Inter Milan caption matches Flashscore Inter", postMatchesGoal(post921, dortmundInter, { player: "Maximilian Beier", minute: "89'" }, post921.timeMs - 3*60000, { home: 2, away: 1 }));
+const post903 = { ...post902, key: "Futbol_Goals_Highlights/903", postId: "903", timeMs: Date.parse("2026-12-09T20:16:03Z"), text: "Goal l Arsenal 0-2 Real Madrid l Yan Diomande", videoUrl: "" };
+check("no-video post on the channel rejected", !postMatchesGoal(post903, arsenalReal, { player: "Yan Diomande", minute: "20'" }, post903.timeMs - 3*60000, { home: 0, away: 2 }));
+
 
 console.log("== Caption text ==");
 const cap = goalCaption(tottenhamFulham, goalMuniz, postMuniz, { home: 0, away: 1 });

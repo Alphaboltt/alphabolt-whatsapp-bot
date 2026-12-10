@@ -54,7 +54,7 @@ const socket = async () => {
   // known-good build. The fetch helpers never throw: on failure they
   // quietly return the stale bundled number, so take the newest of every
   // candidate instead of trusting any single one.
-  const FALLBACK_VERSION = [2, 3000, 1056491763];
+  const FALLBACK_VERSION = [2, 3000, 1057928458];
   const withTimeout = (p, ms) =>
     Promise.race([
       p.catch(() => null),

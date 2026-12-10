@@ -1,29 +1,27 @@
 // Telegram goal videos for live scores (Alphabolt, 2026-12-04).
-// After each goal, the bot looks for the matching goal video on public
-// Telegram channels, downloads the real video file, and sends the FILE to
-// livescore groups. YouTube links are often fake, so Telegram is the primary
-// source and YouTube stays only as a last resort (see liveScores.js).
+// ONLY source since 2026-12-10 (owner instruction): the public Telegram
+// channel @Futbol_Goals_Highlights (https://t.me/Futbol_Goals_Highlights).
+// No other Telegram channel and no YouTube fallback: if this channel has
+// no matching video, the hunt ends with no video rather than posting a
+// wrong or fake one. Flashscore still drives all live notifications;
+// this module only supplies the goal video file after a goal.
 //
-// How it works: public channels expose a web preview at https://t.me/s/<name>
-// with no login needed. Goal posts carry a direct .mp4 URL on Telegram's CDN
-// (telesco.pe). Bun fetch reaches both through this machine's proxy (proven
-// 2026-12-04 on @Premierleague101 and @NRTGOAL). No Telegram session, no API
-// key, no secrets.
-//
-// Channels (verified live 2026-12-04):
-// - @Premierleague101: Arabic, Premier League per-goal videos with minute,
-//   score, scorer and teams in the caption.
-// - @NRTGOAL: Kurdish, multi-league per-goal videos (Bayern, PSG, Real
-//   Madrid seen), scorer and team in the caption, no minute or score.
-// English Premier League channels (@premier, @pl_premierleague) only tease
-// videos behind private invite links, so they cannot be used. News channels
-// (@sport_hub_football and similar) post no videos at all.
+// How it works: the public channel exposes a web preview at
+// https://t.me/s/Futbol_Goals_Highlights with no login needed. Goal posts
+// carry a direct .mp4 URL on Telegram's CDN (telesco.pe). Captions are
+// structured English, verified live 2026-12-10 on yesterday's goals:
+//   "Goal l Arsenal 0-1 Real Madrid l Kylian Mbappe"
+//   "Goal l Borussia Dortmund 2-1 Inter Milan l Maximilian Beier"
+// (the separator renders as a lowercase L in the preview text).
+// Older pages are reachable with ?before=<postId>, so a busy night with
+// more than 20 posts cannot roll a goal off the first page before the
+// hunt finds it. No Telegram session, no API key, no secrets.
 //
 // Matching is strict on purpose: a wrong video is worse than no video.
-// A post must have a video, land within about 30 minutes after the goal, and
-// either name the scorer plus a team, or carry the exact minute plus the
-// exact new score plus a team. Arabic and Kurdish captions are matched with
-// a team name map plus scorer transliteration. Anything else is rejected.
+// A post must have a video, land within the window after the goal, and
+// either match the structured caption exactly (both teams in the right
+// orientation plus the exact new score), or name the scorer plus a team,
+// or carry the exact minute plus exact new score plus a team.
 
 import fs from "fs";
 import path from "path";
@@ -37,7 +35,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const VIDEO_TIMEOUT_MS = 90_000;
 const CACHE_TTL_MS = 45_000;
 const WINDOW_BEFORE_MS = 3 * 60_000;
-const WINDOW_AFTER_MS = 30 * 60_000;
+const WINDOW_AFTER_MS = 60 * 60_000;
 const WHATSAPP_MAX_BYTES = 15.5 * 1024 * 1024; // stay under the 16MB cap
 const MAX_DOWNLOAD_BYTES = 60 * 1024 * 1024;
 const MAX_CLIP_SECONDS = 180; // longer than this is a compilation, not a goal
@@ -51,11 +49,11 @@ const BROWSER_HEADERS = {
 const enabled = () => (process.env.TELEGRAM_GOALS_ENABLED || "true").toLowerCase() !== "false";
 const dryRun = () => (process.env.TELEGRAM_GOALS_DRY_RUN || "").toLowerCase() === "true";
 
-const channels = () =>
-  (process.env.TELEGRAM_GOAL_CHANNELS || "Premierleague101,NRTGOAL")
-    .split(",")
-    .map((c) => c.trim().replace(/^@/, ""))
-    .filter(Boolean);
+// Owner instruction 2026-12-10: this channel ONLY. Any old
+// TELEGRAM_GOAL_CHANNELS value in .env is deliberately ignored so a stale
+// config can never reintroduce another source.
+const ONLY_CHANNEL = "Futbol_Goals_Highlights";
+const channels = () => [ONLY_CHANNEL];
 
 const postsCol = () => mdClient.db("MyBotDataDB").collection("TelegramGoalPosts");
 
@@ -63,6 +61,9 @@ const postsCol = () => mdClient.db("MyBotDataDB").collection("TelegramGoalPosts"
 const normLatin = (s) =>
   (s || "")
     .toLowerCase()
+    .replace(/ø/g, "o").replace(/æ/g, "ae").replace(/œ/g, "oe")
+    .replace(/ß/g, "ss").replace(/đ/g, "d").replace(/ł/g, "l")
+    .replace(/þ/g, "th").replace(/ð/g, "d").replace(/ı/g, "i")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9 ]/g, " ")
@@ -341,6 +342,33 @@ const teamTokensOf = (match) => {
   return [...toks];
 };
 
+// Structured caption from @Futbol_Goals_Highlights:
+// "Goal l <Home> <H>-<A> <Away> l <Scorer>". Exported for tests.
+const parseGoalCaption = (text) => {
+  const m = String(text || "").trim().match(
+    /^goal\s+(?:\||l)\s+(.+?)\s+(\d{1,2})\s*-\s*(\d{1,2})\s+(.+?)\s+(?:\||l)\s+(.+)$/i,
+  );
+  if (!m) return null;
+  return {
+    home: m[1].trim(),
+    homeScore: parseInt(m[2], 10),
+    awayScore: parseInt(m[3], 10),
+    away: m[4].trim(),
+    scorer: m[5].trim(),
+  };
+};
+
+const sideMatches = (captionSide, matchNames) => {
+  const cap = latinTokens(captionSide);
+  if (!cap.size) return false;
+  for (const name of matchNames) {
+    for (const t of latinTokens(name)) {
+      if (t !== "man" && cap.has(t)) return true;
+    }
+  }
+  return false;
+};
+
 // Strict goal-to-post match. Returns true only on strong evidence.
 const postMatchesGoal = (post, match, goal, goalTimeMs, scoreSnapshot) => {
   if (!post?.videoUrl) return false;
@@ -363,6 +391,20 @@ const postMatchesGoal = (post, match, goal, goalTimeMs, scoreSnapshot) => {
   );
   const hasScorer = scorerLatin || scorerArabic;
   const hasTeam = teamLatin || teamArabic;
+
+  // Route 0 (@Futbol_Goals_Highlights structured caption): both teams in
+  // the right orientation plus the exact new score. That combination is
+  // unique to one goal, so it holds even when the scorer field carries a
+  // team name (own goals) or a spelling Flashscore writes differently.
+  const structured = parseGoalCaption(text);
+  if (
+    structured &&
+    structured.homeScore === scoreSnapshot.home &&
+    structured.awayScore === scoreSnapshot.away &&
+    scoreSnapshot.home + scoreSnapshot.away >= 1 &&
+    sideMatches(structured.home, [match.homeFull, match.home]) &&
+    sideMatches(structured.away, [match.awayFull, match.away])
+  ) return true;
 
   // Route 1: scorer named plus a team named.
   if (hasScorer && hasTeam) return true;
@@ -426,28 +468,43 @@ const postMatchesGoalLoose = (post, match, goal, goalTimeMs, scoreSnapshot) => {
 // ---------- fetching ----------
 const cache = new Map(); // channel -> { at, posts }
 
-const fetchChannelPosts = async (channel, { fresh = false } = {}) => {
-  const hit = cache.get(channel);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.posts;
+const fetchChannelPage = async (channel, beforeId = "") => {
   let lastErr = null;
   // One retry: the first fetch at bot startup can time out under load
   // (seen 2026-12-04), while the same fetch succeeds seconds later.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(`https://t.me/s/${encodeURIComponent(channel)}`, {
+      const qs = beforeId ? `?before=${encodeURIComponent(beforeId)}` : "";
+      const res = await fetch(`https://t.me/s/${encodeURIComponent(channel)}${qs}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         headers: { ...BROWSER_HEADERS, Accept: "text/html,application/xhtml+xml" },
       });
       if (!res.ok) throw new Error(`Telegram preview ${channel} HTTP ${res.status}`);
-      const posts = parseChannelHtml(await res.text(), channel);
-      cache.set(channel, { at: Date.now(), posts });
-      return posts;
+      return parseChannelHtml(await res.text(), channel);
     } catch (err) {
       lastErr = err;
       if (attempt === 0) await new Promise((r) => setTimeout(r, 2_000));
     }
   }
   throw lastErr;
+};
+
+const fetchChannelPosts = async (channel, { fresh = false, pages = 1 } = {}) => {
+  const hit = cache.get(channel);
+  if (!fresh && hit && hit.pages >= pages && Date.now() - hit.at < CACHE_TTL_MS) return hit.posts;
+  const byKey = new Map();
+  let beforeId = "";
+  for (let page = 0; page < pages; page++) {
+    const posts = await fetchChannelPage(channel, beforeId);
+    if (!posts.length) break;
+    for (const post of posts) byKey.set(post.key, post);
+    const oldest = posts.reduce((a, b) => (Number(a.postId) < Number(b.postId) ? a : b));
+    if (!oldest.postId || oldest.postId === beforeId) break;
+    beforeId = oldest.postId;
+  }
+  const posts = [...byKey.values()].sort((a, b) => a.timeMs - b.timeMs);
+  cache.set(channel, { at: Date.now(), posts, pages });
+  return posts;
 };
 
 // ---------- dedupe persistence ----------
@@ -485,13 +542,26 @@ const markSeen = async (post, info = {}) => {
   }
 };
 
+const captionKeyOf = (post) => normLatin(post?.text || "");
+const hasUsedCaption = async (post) => {
+  const key = captionKeyOf(post);
+  if (!key) return false;
+  try {
+    const doc = await postsCol().findOne(
+      { captionKey: key, usedFor: { $exists: true } },
+      { projection: { _id: 1 } },
+    );
+    return !!doc;
+  } catch { return false; }
+};
+
 // Record old posts so they can never be sent. Runs once at startup.
 // Posts younger than the match window are left unmarked on purpose
 // (2026-12-05): a restart mid-hunt used to baseline a fresh goal post as
 // seen, making it permanently unmatchable for the hunt that was waiting
 // on it. Fresh posts can only ever match a hunt whose goal is within the
 // window anyway, so leaving them matchable cannot flood groups.
-const BASELINE_AGE_MS = 40 * 60_000;
+const BASELINE_AGE_MS = 70 * 60_000;
 const baselineTelegramGoals = async () => {
   if (!enabled()) return;
   for (const channel of channels()) {
@@ -519,7 +589,7 @@ const findTelegramGoalVideo = async (match, goal, goalTimeMs, scoreSnapshot) => 
   for (const channel of channels()) {
     let posts = [];
     try {
-      posts = await fetchChannelPosts(channel);
+      posts = await fetchChannelPosts(channel, { pages: 3 });
     } catch (err) {
       console.error(`[telegramGoals] fetch ${channel} failed:`, err.message);
       continue;
@@ -546,6 +616,44 @@ const findTelegramGoalVideo = async (match, goal, goalTimeMs, scoreSnapshot) => 
     console.log(`[telegramGoals] loose match ambiguous (${looseCandidates.length} posts) for ${match.home} vs ${match.away}, skipping`);
   }
   return null;
+};
+
+// On-demand -highlights: goal videos for a fixture from the ONLY channel.
+// Returns the most recent meeting's videos in goal order, duplicates
+// removed (the channel sometimes posts the same goal twice), or [] when
+// the channel has nothing for these teams. No other source is consulted.
+const findChannelGoalVideos = async (home, away, { limit = 6, pages = 5 } = {}) => {
+  if (!enabled()) return [];
+  const posts = await fetchChannelPosts(ONLY_CHANNEL, { pages });
+  const matched = posts.filter((post) => {
+    if (!post.videoUrl) return false;
+    const structured = parseGoalCaption(post.text);
+    if (structured) {
+      return (
+        (sideMatches(structured.home, [home]) && sideMatches(structured.away, [away])) ||
+        (sideMatches(structured.home, [away]) && sideMatches(structured.away, [home]))
+      );
+    }
+    const latin = ` ${normLatin(post.text)} `;
+    return (
+      [...latinTokens(home)].some((t) => latin.includes(t)) &&
+      [...latinTokens(away)].some((t) => latin.includes(t)) &&
+      latin.includes(" goal ")
+    );
+  });
+  if (!matched.length) return [];
+  const latest = Math.max(...matched.map((p) => p.timeMs));
+  const seenCaptions = new Set();
+  return matched
+    .filter((p) => latest - p.timeMs <= 3 * 60 * 60_000)
+    .filter((p) => {
+      const key = normLatin(p.text);
+      if (seenCaptions.has(key)) return false;
+      seenCaptions.add(key);
+      return true;
+    })
+    .sort((a, b) => a.timeMs - b.timeMs)
+    .slice(0, limit);
 };
 
 // ---------- download and size handling ----------
@@ -613,6 +721,9 @@ const goalCaption = (match, goal, post, scoreSnapshot) => {
 
 export {
   parseChannelHtml,
+  parseGoalCaption,
+  findChannelGoalVideos,
+  ONLY_CHANNEL,
   captionMinutes,
   captionScores,
   postMatchesGoal,
@@ -623,6 +734,9 @@ export {
   downloadAndPrepare,
   baselineTelegramGoals,
   markSeen,
+  isSeen,
+  captionKeyOf,
+  hasUsedCaption,
   goalCaption,
   channels,
   dryRun,

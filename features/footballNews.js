@@ -1,21 +1,27 @@
-// Automated football news engine for Alphabolt Bot (2026-12-04, v3).
+// Automated football news engine for Alphabolt Bot (2026-12-04, v3;
+// sources replaced 2026-12-10 by owner instruction).
 //
-// v1/v2 (2026-12-03) polled 6 feeds every 5 minutes and posted headline
-// batches. v3 is a full news engine inside the same bot:
-//  - 14 verified publication RSS feeds + 18 journalist monitors (Google News
-//    name searches; official X API used too when a valid token is set)
-//  - per-source conditional requests (ETag/Last-Modified), exponential
-//    backoff, health tracking, concurrency limit
-//  - duplicate detection + story clustering persisted in MongoDB, so the
-//    same story from BBC/Sky/ESPN posts once and restarts never repost
-//  - credibility levels (Confirmed / Report / Developing / Rumour / News)
-//    and automatic categories (transfer, injury, PL, UCL, Nigerian, ...)
-//  - formatted WhatsApp cards with the story image when the feed has one
-//  - optional Groq AI summaries with a deterministic fallback
-//  - per-group settings: categories, rumours on/off, breaking on/off,
-//    max posts per hour, quiet hours (defaults keep the old behaviour)
-// Existing behaviour preserved: -fnews on demand, -toggle news on/off,
-// first run seeds silently, quiet hours 7am-11pm WAT by default.
+// ONLY sources: three public Telegram channels, read via their public web
+// previews (t.me/s/<channel>, no login, no API key):
+//   @vetland_sports_football1, @FabrizioRomanoTG, @David_Ornstein
+// BBC/Sky/ESPN/Google News/X routes are removed, not fallbacks. Every card
+// labels the channel and links the original Telegram post.
+//
+// Anti-spam (owner concern, 2026-12-10), exact limits:
+//  - same story across the 3 channels deduped by normalized token
+//    similarity >= 0.38 (or >=50% stemmed containment, 6+ shared tokens)
+//    within 6 hours (exact post id/title always deduped,
+//    persisted in MongoDB across restarts); only a Confirmed escalation of
+//    an already-posted story may post again
+//  - max 3 news cards per 5-minute window, at least 3 minutes between
+//    cards, 5 seconds between groups for the same card; excess stories are
+//    left unrecorded and reconsidered on the next poll, never burst-posted
+//  - max 6 news posts per hour per group (hard cap, group setting clamped)
+//  - ads/promos/betting/giveaway/join-channel posts skipped, emoji-only or
+//    under-40-character posts skipped, GOAL/HALF TIME/FULL TIME score posts
+//    skipped (livescore already covers them)
+//  - first poll of each channel seeds silently, quiet hours 23:00-07:00 WAT,
+//    poll interval and per-group settings preserved from v3
 
 import fs from "fs";
 import os from "os";
@@ -25,7 +31,6 @@ import mdClient from "../db/client.js";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
 import { handleSendError, isDeadGroup, guardedSend } from "../core/sendGuard.js";
-import { PUBLICATIONS, INACTIVE_PUBLICATIONS, journalistFeeds } from "./newsSources.js";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
@@ -53,24 +58,43 @@ const CONFIG = {
   enabled: envBool(process.env.FOOTBALL_NEWS_ENABLED, true),
   pollMs: envInt(process.env.FOOTBALL_NEWS_POLL_INTERVAL, 60_000),
   journalistMs: envInt(process.env.FOOTBALL_NEWS_JOURNALIST_INTERVAL, 5 * 60_000),
-  maxPerHourDefault: envInt(process.env.FOOTBALL_NEWS_MAX_PER_HOUR, 10),
+  maxPerHourDefault: Math.min(6, envInt(process.env.FOOTBALL_NEWS_MAX_PER_HOUR, 6)),
   rumoursDefault: envBool(process.env.FOOTBALL_NEWS_RUMOURS_ENABLED, true),
   breakingDefault: envBool(process.env.FOOTBALL_NEWS_BREAKING_ENABLED, true),
   aiSummary: envBool(process.env.FOOTBALL_NEWS_AI_SUMMARY, true),
   top5Only: envBool(process.env.FOOTBALL_NEWS_TOP5_ONLY, true),
-  englishOnly: envBool(process.env.FOOTBALL_NEWS_ENGLISH_ONLY, true),
   extraGroupJid: (process.env.FOOTBALL_NEWS_GROUP_JID || "").trim(),
-  xToken: (process.env.X_BEARER_TOKEN || process.env.TWITTER_BEARER_TOKEN || "").trim(),
 };
 
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 const CLUSTER_WINDOW_MS = 24 * 60 * 60_000;
-const SIMILARITY_THRESHOLD = 0.5;
+const SIMILARITY_THRESHOLD = 0.38;
+const DEDUPE_WINDOW_MS = 6 * 60 * 60_000;
+const MAX_CARDS_PER_WINDOW = 3;
+const CARD_WINDOW_MS = 5 * 60_000;
+const MIN_CARD_GAP_MS = 3 * 60_000;
+const HARD_MAX_PER_HOUR = 6;
 const CONCURRENCY = 4;
-const SEND_GAP_MS = 2_000;
+const SEND_GAP_MS = 5_000;
 const TICK_MS = 15_000;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+// Same-story test across channels: Jaccard >= 0.38, or one headline mostly
+// contained in the other (>= 60% of the shorter, at least 4 shared tokens).
+// Containment catches a short Romano post inside a long Vetland post (live
+// Emery example 2026-12-10: Jaccard only 0.27, stemmed containment 0.57).
+const stemToken = (t) => (t.length >= 5 ? t.replace(/(ing|ed|es|s)$/, "") : t);
+const storySimilarity = (a, b) => {
+  if (!a.size || !b.size) return 0;
+  const sa = new Set([...a].map(stemToken));
+  const sb = new Set([...b].map(stemToken));
+  let inter = 0;
+  for (const t of sa) if (sb.has(t)) inter += 1;
+  const jaccard = inter / (sa.size + sb.size - inter);
+  const containment = inter >= 6 ? inter / Math.min(sa.size, sb.size) : 0;
+  return Math.max(jaccard, containment >= 0.5 ? containment : 0);
+};
 
 const itemsCol = () => mdClient.db("MyBotDataDB").collection("FootballNewsItems");
 const sourcesCol = () => mdClient.db("MyBotDataDB").collection("FootballNewsSources");
@@ -87,16 +111,22 @@ let lastPublished = null; // { title, source, at, groups }
 const sources = []; // runtime source states
 const recentItems = []; // in-memory index of last 24h items for clustering
 const groupSendLog = new Map(); // groupJid -> [timestamps]
-let xApiState = CONFIG.xToken ? "unknown" : "no-token";
+let lastCardAt = 0;
+const cardSendTimes = []; // global anti-spam window
+
+const TELEGRAM_CHANNELS = [
+  { id: "tg-vetland", name: "@vetland_sports_football1", channel: "vetland_sports_football1" },
+  { id: "tg-fabrizio", name: "@FabrizioRomanoTG", channel: "FabrizioRomanoTG" },
+  { id: "tg-ornstein", name: "@David_Ornstein", channel: "David_Ornstein" },
+];
 
 const buildSources = () => {
-  const all = [...PUBLICATIONS, ...journalistFeeds()].filter(
-    (s) => !CONFIG.englishOnly || (s.lang || "en") === "en",
-  );
-  for (const s of all) {
+  for (const s of TELEGRAM_CHANNELS) {
     sources.push({
       ...s,
-      interval: s.kind === "journalist" ? CONFIG.journalistMs : CONFIG.pollMs,
+      kind: "telegram",
+      url: `https://t.me/s/${s.channel}`,
+      interval: CONFIG.pollMs,
       nextDue: 0,
       failures: 0,
       bootstrapped: false,
@@ -135,23 +165,6 @@ const cleanSnippet = (desc, title) => {
   return t;
 };
 
-const shortCache = new Map();
-const shortenLink = async (url) => {
-  if (!url || url.length <= 40) return url;
-  if (shortCache.has(url)) return shortCache.get(url);
-  let out = url;
-  try {
-    const proc = Bun.spawn(
-      ["curl", "-s", "--max-time", "10", `https://is.gd/create.php?format=simple&url=${encodeURIComponent(url)}`],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const text = (await new Response(proc.stdout).text()).trim();
-    await proc.exited;
-    if (/^https?:\/\/is\.gd\/[A-Za-z0-9]+$/.test(text)) out = text;
-  } catch { /* keep raw link */ }
-  shortCache.set(url, out);
-  return out;
-};
 
 const watHour = () =>
   parseInt(
@@ -167,33 +180,61 @@ const watTime = (ts) =>
     hour12: false,
   }).format(new Date(ts || Date.now()));
 
-// --- RSS parsing (now with images + guid) -----------------------------------
-const parseRss = (xml, feed) => {
+// --- Telegram channel parsing -------------------------------------------------
+const cleanPostText = (text) =>
+  (text || "")
+    .replace(/https?:\/\/t\.co\/\S+/gi, " ")
+    .replace(/\s+[—-]\s+[^—-]*\(@[A-Za-z0-9_]+\)[^.]*$/i, "")
+    .replace(/@[A-Za-z0-9_]+\s*$/g, "")
+    .replace(/#[A-Za-z0-9_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const SPAM_RE =
+  /\b(betting|bet now|odds boost|promo code|promocode|sponsored|advertisement|giveaway|join (our|the) channel|subscribe|1xbet|betway|sportybet|download (the )?app|link in bio|free bets?|casino|vip tips?)\b/i;
+const SCORE_POST_RE = /^(⚽️?\s*)?(goal\b|full[ -]?time\b|half[ -]?time\b|⏱️?\s*(full|half)[ -]?time\b)/i;
+
+const isSpamPost = (text) => {
+  const clean = cleanPostText(text);
+  const words = clean.replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
+  if (clean.length < 40 || words.length < 6) return true; // emoji-only / stub
+  if (SPAM_RE.test(clean)) return true;
+  if (SCORE_POST_RE.test(clean)) return true; // livescore covers score posts
+  return false;
+};
+
+const parseTelegramChannel = (html, feed) => {
   const items = [];
-  const blocks = xml.match(/<item[\s>][\s\S]*?<\/item>/g) || [];
-  for (const block of blocks) {
-    let title = decodeEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
-    const link = decodeEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1]);
-    const guid = decodeEntities(block.match(/<guid[^>]*>([\s\S]*?)<\/guid>/)?.[1]);
-    const pub = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]?.trim();
-    const desc = decodeEntities(block.match(/<description>([\s\S]*?)<\/description>/)?.[1]);
+  for (const block of (html || "").split("tgme_widget_message_wrap").slice(1)) {
+    const idMatch = block.match(/data-post="([^"]+)"/);
+    if (!idMatch) continue;
+    const postId = idMatch[1].split("/").pop();
+    const timeMatch = block.match(/<time datetime="([^"]+)"/);
+    const textMatch = block.match(/tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/);
+    const rawText = textMatch
+      ? decodeEntities(textMatch[1].replace(/<br\s*\/?>/gi, "\n"))
+      : "";
+    const text = cleanPostText(rawText);
+    if (!text || isSpamPost(text)) continue;
     const image =
-      block.match(/<media:content[^>]+url="([^"]+)"/)?.[1] ||
-      block.match(/<media:thumbnail[^>]+url="([^"]+)"/)?.[1] ||
-      block.match(/<enclosure[^>]+url="([^"]+)"/)?.[1] ||
-      "";
-    if (!title || !link) continue;
-    if (feed.journalist) title = title.replace(/\s+[-–—]\s+[^-–—]+$/, "").trim();
+      [...block.matchAll(/background-image:url\('([^']+)'\)/g)]
+        .map((m) => decodeEntities(m[1]))
+        .find((u) => !u.includes("telegram.org/img/emoji")) || "";
+    // Headline = first sentence/line (capped), rest becomes the snippet.
+    const firstBreak = text.search(/(?<=[.!?])\s+[A-Z0-9"“]/);
+    let title = firstBreak > 40 ? text.slice(0, firstBreak + 1) : text;
+    if (title.length > 180) title = title.slice(0, 180).replace(/\s+\S*$/, "") + "…";
+    const rest = text.slice(title.replace(/…$/, "").length).trim();
     items.push({
       title,
-      link,
-      guid: guid || "",
-      desc: cleanSnippet(desc, title),
-      image: decodeEntities(image),
+      link: `https://t.me/${feed.channel}/${postId}`,
+      guid: `telegram:${feed.channel}/${postId}`,
+      desc: cleanSnippet(rest, title),
+      image,
       source: feed.name,
       sourceId: feed.id,
-      journalist: feed.journalist || "",
-      time: pub ? Date.parse(pub) || 0 : 0,
+      journalist: "",
+      time: timeMatch ? Date.parse(timeMatch[1]) || 0 : 0,
     });
   }
   return items;
@@ -224,7 +265,7 @@ const fetchFeedCurl = async (feed) => {
   if (status === 304) return { notModified: true, items: [] };
   if (code !== 0 || !text) throw new Error(`${feed.name} curl exit ${code}`);
   if (status >= 400) throw new Error(`${feed.name} HTTP ${status}`);
-  return { notModified: false, items: parseRss(text, feed) };
+  return { notModified: false, items: parseTelegramChannel(text, feed) };
 };
 
 const fetchFeedBun = async (feed) => {
@@ -236,7 +277,7 @@ const fetchFeedBun = async (feed) => {
   if (!res.ok) throw new Error(`${feed.name} HTTP ${res.status}`);
   feed.etag = res.headers.get("etag") || feed.etag;
   feed.lastModified = res.headers.get("last-modified") || feed.lastModified;
-  return { notModified: false, items: parseRss(await res.text(), feed) };
+  return { notModified: false, items: parseTelegramChannel(await res.text(), feed) };
 };
 
 const fetchFeedOnce = async (feed) => {
@@ -245,37 +286,6 @@ const fetchFeedOnce = async (feed) => {
   } catch {
     return fetchFeedBun(feed);
   }
-};
-
-// Official X API recent search for one journalist handle. Only runs when a
-// bearer token is configured; any auth failure marks the X route inactive
-// (Google News monitoring continues regardless).
-const fetchJournalistX = async (feed) => {
-  if (!CONFIG.xToken || xApiState === "inactive" || !feed.x) return [];
-  const url = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(`from:${feed.x}`)}&max_results=10&tweet.fields=created_at`;
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: { Authorization: `Bearer ${CONFIG.xToken}` },
-  });
-  if (res.status === 401 || res.status === 403) {
-    xApiState = "inactive";
-    console.error(`[footballNews] X API rejected the token (HTTP ${res.status}); journalist X monitoring inactive, Google News route continues`);
-    return [];
-  }
-  if (!res.ok) throw new Error(`X API HTTP ${res.status}`);
-  xApiState = "active";
-  const data = await res.json();
-  return (data.data || []).map((t) => ({
-    title: t.text.replace(/\s+/g, " ").trim(),
-    link: `https://x.com/${feed.x}/status/${t.id}`,
-    guid: `x:${t.id}`,
-    desc: "",
-    image: "",
-    source: feed.name,
-    sourceId: feed.id,
-    journalist: feed.journalist,
-    time: Date.parse(t.created_at) || 0,
-  }));
 };
 
 // --- Persistence -------------------------------------------------------------
@@ -421,7 +431,7 @@ const formatNewsCard = async (item, { credibility, category, summary }) => {
         : "📰 *FOOTBALL NEWS*";
   const player = extractPlayer(item.title);
   const club = extractClub(item.title);
-  const link = await shortenLink(item.link);
+  const link = item.link;
   const lines = [
     header,
     "━━━━━━━━━━━━━━━━━━",
@@ -435,7 +445,7 @@ const formatNewsCard = async (item, { credibility, category, summary }) => {
   lines.push(`📊 *Status:* ${STATUS_LABELS[credibility] || STATUS_LABELS.news}`);
   lines.push(`🏷️ *Category:* ${CATEGORY_LABELS[category.primary] || category.primary}`);
   lines.push(`🕐 *Time:* ${watTime(item.time)} WAT`);
-  lines.push("", "🔗 *Read Full Story:*", link, "━━━━━━━━━━━━━━━━━━", "⚽ *FOOTBALL NEWS UPDATE*");
+  lines.push("", "🔗 *Original post:*", link, "━━━━━━━━━━━━━━━━━━", "⚽ *FOOTBALL NEWS UPDATE*");
   return lines.join("\n");
 };
 
@@ -478,7 +488,11 @@ const DEFAULT_SETTINGS = {
   quietUntil: 7,
 };
 
-const groupSettings = (doc) => ({ ...DEFAULT_SETTINGS, ...(doc?.newsSettings || {}) });
+const groupSettings = (doc) => {
+  const s = { ...DEFAULT_SETTINGS, ...(doc?.newsSettings || {}) };
+  s.maxPerHour = Math.max(1, Math.min(HARD_MAX_PER_HOUR, s.maxPerHour || HARD_MAX_PER_HOUR));
+  return s;
+};
 
 const inQuietHours = (settings) => {
   const h = watHour();
@@ -550,7 +564,8 @@ const processItems = async (items, { seedOnly = false } = {}) => {
     let bestSim = 0;
     for (const r of recentItems) {
       if (!r.tokens?.size) continue;
-      const sim = tokenSimilarity(tokens, r.tokens);
+      if (Math.abs(item.time - r.time) > DEDUPE_WINDOW_MS) continue;
+      const sim = storySimilarity(tokens, r.tokens);
       if (sim > bestSim) {
         bestSim = sim;
         cluster = r;
@@ -592,6 +607,15 @@ const processItems = async (items, { seedOnly = false } = {}) => {
     // never reprocessed, but not posted to groups.
     if (CONFIG.top5Only && !isTop5(item, category)) continue;
     if (!docs.length || !sock?.user) continue;
+    // Anti-spam budget: max 3 cards / 5 min, 3 min between cards. A major
+    // story (breaking or Confirmed) may skip the spacing, never the window
+    // cap or the per-group hourly cap. Blocked stories stay recorded as
+    // unposted duplicates-suppressed, so they cannot burst out later.
+    const nowMs = Date.now();
+    while (cardSendTimes.length && nowMs - cardSendTimes[0] > CARD_WINDOW_MS) cardSendTimes.shift();
+    const major = breaking || credibility === "confirmed";
+    if (cardSendTimes.length >= MAX_CARDS_PER_WINDOW) continue;
+    if (!major && lastCardAt && nowMs - lastCardAt < MIN_CARD_GAP_MS) continue;
 
     const summary = await aiSummarize(item);
     const text = await formatNewsCard(item, { credibility, category, summary });
@@ -611,6 +635,8 @@ const processItems = async (items, { seedOnly = false } = {}) => {
       }
     }
     if (sentTo) {
+      lastCardAt = Date.now();
+      cardSendTimes.push(lastCardAt);
       record.posted = true;
       await saveItem({ _id: id, posted: true, postedAt: new Date(), groups: sentTo });
       const dayKey = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos" }).format(new Date());
@@ -641,11 +667,7 @@ const pollSource = async (feed) => {
     feed.nextDue = Date.now() + feed.interval;
     if (!notModified) {
       feed.itemsSeen += items.length;
-      let all = items;
-      if (feed.kind === "journalist") {
-        const xItems = await fetchJournalistX(feed).catch(() => []);
-        if (xItems.length) all = [...items, ...xItems];
-      }
+      const all = items;
       if (!feed.bootstrapped) {
         // First successful poll of this source ever: baseline only.
         feed.bootstrapped = true;
@@ -691,7 +713,7 @@ const refreshNewsNow = async () => {
 
 // --- On-demand (-fnews) ---------------------------------------------------------------
 const fetchAllItems = async () => {
-  const results = await Promise.allSettled(sources.slice(0, PUBLICATIONS.length + 3).map((f) => fetchFeedOnce(f)));
+  const results = await Promise.allSettled(sources.map((f) => fetchFeedOnce(f)));
   const all = [];
   results.forEach((r) => {
     if (r.status === "fulfilled" && !r.value.notModified) all.push(...r.value.items);
@@ -701,6 +723,8 @@ const fetchAllItems = async () => {
   for (const item of all.sort((a, b) => b.time - a.time)) {
     const key = titleKey(item.title);
     if (seen.has(key)) continue;
+    const tokens = headlineTokens(item.title);
+    if (unique.some((u) => Math.abs(u.time - item.time) <= DEDUPE_WINDOW_MS && storySimilarity(tokens, headlineTokens(u.title)) >= SIMILARITY_THRESHOLD)) continue;
     seen.add(key);
     unique.push(item);
   }
@@ -722,7 +746,7 @@ const getNewsText = async (limit = 6) => {
     items.map(async (it, i) => {
       const head = it.journalist ? `🗞 *${it.journalist}:* ${it.title}` : `${i + 1}. *${it.title}* (${it.source})`;
       const snippet = it.desc ? `\n_${it.desc}_` : "";
-      const link = await shortenLink(it.link);
+      const link = it.link;
       return `${head}${snippet}\nRead more: ${link}`;
     }),
   );
@@ -742,9 +766,8 @@ const getNewsStatus = () => {
     lastPollAt,
     postedToday,
     lastPublished,
-    xApi: xApiState,
     pollMs: CONFIG.pollMs,
-    journalistMs: CONFIG.journalistMs,
+    antiSpam: { maxCardsPer5Min: MAX_CARDS_PER_WINDOW, minCardGapMs: MIN_CARD_GAP_MS, hardMaxPerHour: HARD_MAX_PER_HOUR },
   };
 };
 
@@ -758,8 +781,7 @@ const getSourceStatus = () => ({
     lastError: s.lastError,
     itemsSeen: s.itemsSeen,
   })),
-  inactive: INACTIVE_PUBLICATIONS,
-  xApi: xApiState,
+  inactive: [],
 });
 
 const getLatestCollected = async (limit = 5) => {
@@ -773,8 +795,8 @@ const getLatestCollected = async (limit = 5) => {
 const buildTestCard = async () => {
   const item = {
     title: "Test: Football News Engine is live",
-    desc: "This is a test card from the automated football news engine. Real stories will look like this, with the story image when the feed provides one.",
-    link: "https://www.bbc.com/sport/football",
+    desc: "This is a test card from the automated football news engine. Real stories come only from @vetland_sports_football1, @FabrizioRomanoTG and @David_Ornstein on Telegram.",
+    link: "https://t.me/FabrizioRomanoTG",
     source: "Alphabolt Bot",
     journalist: "",
     image: "",
@@ -804,9 +826,7 @@ const startFootballNews = () => {
         s.nextDue = Date.now() + 45_000 + i * 2_000;
       });
       setInterval(() => tick().catch((e) => console.error("[footballNews] tick:", e.message)), TICK_MS).unref();
-      console.log(
-        `[footballNews] engine started: ${sources.filter((s) => s.kind === "publication").length} publications every ${CONFIG.pollMs / 1000}s, ${sources.filter((s) => s.kind === "journalist").length} journalists every ${CONFIG.journalistMs / 60000}min, X API: ${xApiState}, top5Only: ${CONFIG.top5Only}, englishOnly: ${CONFIG.englishOnly}`,
-      );
+      console.log(`[footballNews] engine started: ${sources.length} Telegram channels only (${sources.map((x) => x.name).join(", ")}) every ${CONFIG.pollMs / 1000}s, anti-spam max ${MAX_CARDS_PER_WINDOW} cards/5min, ${MIN_CARD_GAP_MS / 60000}min gap, ${HARD_MAX_PER_HOUR}/hour/group, top5Only: ${CONFIG.top5Only}`);
     });
 };
 
@@ -825,6 +845,10 @@ export {
   CATEGORY_LABELS,
   watTime,
   // exported for tests
-  parseRss,
+  parseTelegramChannel,
+  isSpamPost,
+  cleanPostText,
+  TELEGRAM_CHANNELS,
+  storySimilarity,
   articleId,
 };

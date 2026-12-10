@@ -72,16 +72,40 @@ export const viewOnceKind = (message) => {
 
 // Called from core/events.js for every incoming message. Only view-once
 // media is cached; everything else is ignored. Fail-open, never throws.
-export const recordViewOnce = (msg) => {
+// The media is downloaded immediately: WhatsApp strips the media keys
+// from view-once messages once opened (and from the sender's own synced
+// copy), so waiting until -vv runs is too late. Buffer held in memory
+// only, same 10-minute TTL.
+export const recordViewOnce = (msg, sock) => {
   try {
     const id = msg?.key?.id;
     if (!id || !isViewOnceMedia(msg?.message)) return false;
-    cache.set(id, { msg, at: Date.now() });
+    const entry = { msg, buffer: null, kind: viewOnceKind(msg.message), at: Date.now() };
+    cache.set(id, entry);
     prune();
+    import("baileys")
+      .then(({ downloadMediaMessage }) =>
+        downloadMediaMessage(
+          { ...msg, message: unwrapMessage(msg.message) },
+          "buffer",
+          {},
+          sock ? { reuploadRequest: sock.updateMediaMessage } : {},
+        ),
+      )
+      .then((buffer) => {
+        if (buffer?.length) entry.buffer = buffer;
+      })
+      .catch((err) => console.error("[vv] eager download failed:", err.message));
     return true;
   } catch {
     return false;
   }
+};
+
+export const getCachedViewOnceEntry = (messageId) => {
+  if (!messageId) return null;
+  prune();
+  return cache.get(messageId) || null;
 };
 
 export const getCachedViewOnce = (messageId) => {

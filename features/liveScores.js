@@ -27,6 +27,12 @@ import {
   markSeen as markTelegramSeen,
   goalCaption,
   dryRun as telegramDryRun,
+  fetchChannelPosts,
+  parseGoalCaption,
+  ONLY_CHANNEL,
+  isSeen as isTelegramSeen,
+  captionKeyOf,
+  hasUsedCaption,
 } from "./telegramGoals.js";
 
 const LEAGUES = [
@@ -677,279 +683,15 @@ const enrichFlashscoreMatch = async (m, prev) => {
   bumpScoreFromGoals(m);
 };
 
-// ---------- highlights (Alphabolt, 2026-12-03) ----------
-// Per-goal video files are not available free, so after full time the bot hunts
-// for the official highlights on YouTube and posts the link to the group, so
-// nobody has to go searching for it themselves.
-const HIGHLIGHT_FIRST_TRY_MS = 20 * 60_000; // official highlights land ~30-120 min after FT
-const HIGHLIGHT_RETRY_MS = 30 * 60_000;
-const HIGHLIGHT_MAX_TRIES = 5;
-const HIGHLIGHT_CHECK_MS = 5 * 60_000;
-// Official sources only (Alphabolt, 2026-12-06: highlights links were fake
-// clickbait channels; take them from the actual team YouTube pages, e.g.
-// Arsenal or Spurs, or the league's own channel). Anything else is rejected
-// even if it means no link: a fake highlights video is worse than none.
-const OFFICIAL_LEAGUE_CHANNELS = [
-  "premier league", "laliga", "serie a", "bundesliga", "ligue 1",
-  "champions league", "europa league", "saudi pro league",
-];
-// Normalized team name -> extra acceptable official channel names.
-const CLUB_CHANNEL_ALIASES = {
-  "manchester city": ["man city"],
-  "manchester united": ["man utd", "manchester united tv"],
-  "tottenham hotspur": ["spurs", "tottenham"],
-  "wolverhampton wanderers": ["wolves"],
-  "paris saint germain": ["psg", "paris sg"],
-  "atletico madrid": ["atletico de madrid"],
-  "inter": ["inter milan", "fc internazionale milano"],
-  "milan": ["ac milan"],
-  "bayern munich": ["fc bayern munchen", "fc bayern", "bayern"],
-  "borussia dortmund": ["bvb", "bvb 09"],
-  "real madrid": ["real madrid cf"],
-  "barcelona": ["fc barcelona", "barca"],
-  "newcastle united": ["newcastle"],
-  "west ham united": ["west ham"],
-  "brighton and hove albion": ["brighton"],
-  "leeds united": ["leeds"],
-  "aston villa": ["avfc"],
-  "rb leipzig": ["rasenballsport leipzig"],
-  "bayer leverkusen": ["bayer 04 leverkusen", "leverkusen"],
-  "olympique marseille": ["marseille", "om"],
-  "olympique lyonnais": ["lyon", "ol"],
-  "as monaco": ["monaco"],
-  "real sociedad": ["real sociedad de futbol"],
-  "athletic club": ["athletic bilbao"],
-  "ssc napoli": ["napoli"],
-  "as roma": ["roma"],
-  "ss lazio": ["lazio"],
-  // Saudi Pro League clubs (added 2026-12-08): YouTube channels carry
-  // the "Saudi FC" suffix, e.g. "Al Hilal Saudi FC" -> "al hilal saudi".
-  "al hilal": ["al hilal saudi", "al hilal sfc"],
-  "al nassr": ["al nassr fc", "alnassr"],
-  "al ittihad": ["al ittihad fc", "ittihad fc"],
-  "al ahli": ["al ahli saudi", "al ahli saudi fc"],
-  "al qadsiah": ["al qadsiah fc"],
-};
-
-const stripChannelName = (name) =>
-  normName(name)
-    .replace(/\b(official|football club|fc|tv|channel)\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-const acceptableChannelNames = (match) => {
-  const names = new Set();
-  for (const full of [match.homeFull, match.awayFull, match.home, match.away]) {
-    const n = stripChannelName(full || "");
-    if (!n) continue;
-    names.add(n);
-    for (const alias of CLUB_CHANNEL_ALIASES[n] || []) names.add(stripChannelName(alias));
-    // "manchester city" also accepts the bare city/club token pair endings
-    const toks = n.split(" ");
-    if (toks.length > 1) names.add(toks.slice(-1)[0]);
-  }
-  return names;
-};
-
-// 0 = official club channel of either team, 1 = official league channel,
-// -1 = not official (rejected).
-// Kept for findGoalClip (no longer used by the goal flow since the
-// YouTube fallback was removed 2026-12-06): first title carrying the
-// score wins, else the first video.
-const pickBestVideo = (pool, hasScore) => pool.find(hasScore) || pool[0] || null;
-
-const officialTier = (v, match) => {
-  const name = stripChannelName(v.author?.name || "");
-  if (!name) return -1;
-  if (acceptableChannelNames(match).has(name)) return 0;
-  if (OFFICIAL_LEAGUE_CHANNELS.some((ch) => name === ch || name.includes(ch))) return 1;
-  return -1;
-};
-
-// canonical id -> { match, tries, nextTryAt }
-const pendingHighlights = new Map();
-let checkingHighlights = false;
-
-const titleHasTeam = (title, full, short) =>
-  title.includes((full || "").toLowerCase()) ||
-  title.includes(normName(full)) ||
-  title.includes((short || "").toLowerCase());
-
-// yt-search "ago" strings look like "5m ago", "11h ago", "3 days ago", ...
-const parseAgoMinutes = (ago) => {
-  const s = (ago || "").toLowerCase();
-  if (/just now/.test(s)) return 0;
-  const num = (re) => {
-    const m = s.match(re);
-    return m ? parseInt(m[1], 10) : null;
-  };
-  let n;
-  if ((n = num(/(\d+)\s*(?:y|year)/)) != null) return n * 525600;
-  if ((n = num(/(\d+)\s*(?:mo|month)/)) != null) return n * 43200;
-  if ((n = num(/(\d+)\s*(?:w|week)/)) != null) return n * 10080;
-  if ((n = num(/(\d+)\s*(?:d|day)/)) != null) return n * 1440;
-  if ((n = num(/(\d+)\s*(?:h|hour)/)) != null) return n * 60;
-  if ((n = num(/(\d+)\s*(?:m|min)/)) != null) return n;
-  return Infinity;
-};
-
-// YouTube search via the public results page (ytInitialData JSON), using
-// Bun fetch. The yt-search package uses Node's https module, which breaks
-// through this machine's egress proxy inside the bot service
-// (SSL WRONG_VERSION_NUMBER — found 2026-12-03 when -highlights failed in
-// production while standalone tests passed). Bun fetch works, so search
-// goes through it. Returns yt-search-shaped results.
-const parseLengthSeconds = (text) => {
-  const parts = (text || "").split(":").map((p) => parseInt(p, 10));
-  if (!parts.length || parts.some(Number.isNaN)) return 0;
-  return parts.reduce((acc, p) => acc * 60 + p, 0);
-};
-
-const searchYouTube = async (query) => {
-  const res = await fetch(
-    `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en&gl=US`,
-    {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { ...BROWSER_HEADERS, Accept: "text/html,application/xhtml+xml" },
-    },
-  );
-  if (!res.ok) throw new Error(`YouTube search HTTP ${res.status}`);
-  const html = await res.text();
-  const marker = "var ytInitialData = ";
-  const start = html.indexOf(marker);
-  if (start < 0) throw new Error("YouTube search: ytInitialData not found");
-  const jsonStart = start + marker.length;
-  const jsonEnd = html.indexOf(";</script>", jsonStart);
-  const data = JSON.parse(html.slice(jsonStart, jsonEnd));
-
-  const videos = [];
-  const sections =
-    data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
-      ?.contents || [];
-  for (const section of sections) {
-    for (const item of section?.itemSectionRenderer?.contents || []) {
-      const v = item?.videoRenderer;
-      if (!v?.videoId) continue;
-      videos.push({
-        type: "video",
-        videoId: v.videoId,
-        title: (v.title?.runs || []).map((r) => r.text).join(""),
-        url: `https://youtube.com/watch?v=${v.videoId}`,
-        author: { name: (v.ownerText?.runs || []).map((r) => r.text).join("") },
-        duration: { seconds: parseLengthSeconds(v.lengthText?.simpleText) },
-        ago: v.publishedTimeText?.simpleText || "",
-      });
-    }
-  }
-  return { videos };
-};
-
-const findHighlights = async (match) => {
-  const queries = [
-    `${match.homeFull} vs ${match.awayFull} highlights`,
-    `${match.homeFull} ${match.awayFull} highlights`,
-  ];
-  for (const query of queries) {
-    const r = await searchYouTube(query);
-    const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
-    // Must be a highlights video about THIS match: both teams named in the title.
-    // Youth/reserve/women's uploads from the same official channels are a
-    // different match and are rejected (seen live 2026-12-06: Newcastle
-    // United channel's "U21 PL2 Highlights" for a senior fixture).
-    const usable = videos.filter((v) => {
-      const title = (v.title || "").toLowerCase();
-      const secs = v.duration?.seconds || 0;
-      return (
-        title.includes("highlight") &&
-        !/\b(u21|u18|u23|pl2|academy|women|wsl|reserves?|youth|under[- ]?\d+)\b/.test(title) &&
-        secs >= 120 &&
-        secs <= 1800 &&
-        titleHasTeam(title, match.homeFull, match.home) &&
-        titleHasTeam(title, match.awayFull, match.away)
-      );
-    });
-    if (!usable.length) continue;
-    // Official club/league channels only (2026-12-06): random uploaders
-    // posting fake "highlights" are rejected outright.
-    const official = usable.filter((v) => officialTier(v, match) >= 0);
-    if (!official.length) continue;
-    // When the final score is known, a title carrying a DIFFERENT score is
-    // a different meeting of the same teams (seen live 2026-12-06: an old
-    // FA Cup derby video picked for today's league match). Reject those.
-    const hasScores = match.homeScore !== "" && match.homeScore != null;
-    const scoreOk = (v) => {
-      if (!hasScores) return true;
-      const m = (v.title || "").match(/\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b/);
-      if (!m) return true; // no score in title: cannot disprove
-      const [a, b] = [parseInt(m[1], 10), parseInt(m[2], 10)];
-      return (a === match.homeScore && b === match.awayScore) || (a === match.awayScore && b === match.homeScore);
-    };
-    const scored = official.filter(scoreOk);
-    if (!scored.length) continue;
-    // Only recent uploads: an old meeting of the same teams must never be
-    // posted. If nothing official is up yet, return null and let the
-    // retry schedule check again later.
-    const pool = scored.filter((v) => parseAgoMinutes(v.ago) <= 10080); // 7 days
-    if (!pool.length) continue;
-    const scoreStrs = hasScores
-      ? [`${match.homeScore}-${match.awayScore}`, `${match.homeScore} - ${match.awayScore}`]
-      : [];
-    const hasScore = (v) => scoreStrs.some((s) => (v.title || "").includes(s));
-    // Club channels first, then the league's own channel; within a tier,
-    // prefer titles carrying the final score.
-    for (const tier of [0, 1]) {
-      const inTier = pool.filter((v) => officialTier(v, match) === tier);
-      if (inTier.length) return inTier.find(hasScore) || inTier[0];
-    }
-    return null;
-  }
-  return null;
-};
-
-const checkHighlights = async () => {
-  if (checkingHighlights || !pendingHighlights.size) return;
-  checkingHighlights = true;
-  try {
-    const now = Date.now();
-    for (const [id, job] of [...pendingHighlights]) {
-      if (now < job.nextTryAt) continue;
-      let video = null;
-      try {
-        video = await findHighlights(job.match);
-      } catch (err) {
-        console.error("[liveScores] highlights search failed:", err.message);
-      }
-      if (video) {
-        pendingHighlights.delete(id);
-        const sock = getSock();
-        if (!sock?.user) continue;
-        const groups = await enabledGroups();
-        const text = `🎬 *Highlights*: ${scoreLine(job.match)}\n${video.url}`;
-        for (const jid of groups) {
-          await guardedSend(sock, "liveScores highlights", jid, { text });
-        }
-        console.log(`[liveScores] highlights posted for ${job.match.home} vs ${job.match.away}`);
-      } else {
-        job.tries += 1;
-        if (job.tries >= HIGHLIGHT_MAX_TRIES) pendingHighlights.delete(id);
-        else job.nextTryAt = now + HIGHLIGHT_RETRY_MS;
-      }
-    }
-  } finally {
-    checkingHighlights = false;
-  }
-};
-
 // ---------- in-game goal clips (Alphabolt, 2026-12-03, Telegram 2026-12-04) ----------
-// Primary source since 2026-12-04: public Telegram goal channels (see
-// telegramGoals.js). The bot downloads the real video FILE and sends it to
-// the group, because YouTube search results are often fake. YouTube stays
-// only as a last resort after the Telegram tries are exhausted, still
-// posting a link with its strict filters. X blocks bots completely (no free
-// API; Nitter mirrors dead, tested), so X is not used.
+// ONLY video source since 2026-12-10 (owner instruction): the public
+// Telegram channel @Futbol_Goals_Highlights (see telegramGoals.js). The
+// bot downloads the real video FILE and sends it to the group. There is
+// no YouTube or other-channel fallback and no full-time highlights hunt:
+// if the channel has no matching goal video, nothing is posted.
 const CLIP_FIRST_TRY_MS = 90_000;
 const CLIP_RETRY_MS = 2 * 60_000;
-const CLIP_MAX_TRIES = 10;
+const CLIP_MAX_TRIES = 24; // first try 90s, then every 2 min: covers ~48 min
 const CLIP_CHECK_MS = 60_000;
 
 // huntId -> { match, goal, tries, nextTryAt }
@@ -968,7 +710,7 @@ const PENDING_CLIPS_FILE = path.join(
   "data",
   "pending-clips.json",
 );
-const CLIP_HUNT_WINDOW_MS = 40 * 60_000;
+const CLIP_HUNT_WINDOW_MS = 70 * 60_000;
 
 const slimMatch = (m) => ({
   id: m.id,
@@ -994,6 +736,7 @@ const savePendingClips = () => {
       goalTimeMs: job.goalTimeMs,
       scoreHome: job.scoreHome,
       scoreAway: job.scoreAway,
+      postKey: job.postKey || "",
     }));
     fs.mkdirSync(path.dirname(PENDING_CLIPS_FILE), { recursive: true });
     fs.writeFileSync(PENDING_CLIPS_FILE, JSON.stringify(jobs));
@@ -1051,39 +794,6 @@ const scoreAfterGoal = (m, idx) => {
   return { home: m.homeScore, away: m.awayScore };
 };
 
-const scorerTokens = (player) => {
-  const parts = (player || "").replace(/\./g, "").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return [];
-  return [...new Set([parts[0].toLowerCase(), parts[parts.length - 1].toLowerCase()])].filter(
-    (t) => t.length >= 3,
-  );
-};
-
-const findGoalClip = async (match, goal, maxAgeMin = 180) => {
-  const surname = scorerTokens(goal.player);
-  const queries = [
-    goal.player ? `${goal.player.replace(/\./g, "")} goal ${match.homeFull} vs ${match.awayFull}` : "",
-    `${match.homeFull} vs ${match.awayFull} goal`,
-  ].filter(Boolean);
-  for (const query of queries) {
-    const r = await searchYouTube(query);
-    const videos = (r.videos || r.all || []).filter((v) => v.type === "video" || v.videoId);
-    const usable = videos.filter((v) => {
-      const title = (v.title || "").toLowerCase();
-      const secs = v.duration?.seconds || 0;
-      if (secs < 15 || secs > 600) return false; // clips, not full highlights
-      if (parseAgoMinutes(v.ago) > maxAgeMin) return false; // must be fresh
-      const hasScorer = surname.some((t) => title.includes(t));
-      const hasTeams =
-        titleHasTeam(title, match.homeFull, match.home) && titleHasTeam(title, match.awayFull, match.away);
-      return hasScorer || (hasTeams && title.includes("goal"));
-    });
-    if (!usable.length) continue;
-    return pickBestVideo(usable, () => false);
-  }
-  return null;
-};
-
 const checkClips = async () => {
   if (checkingClips || !pendingClips.size) return;
   checkingClips = true;
@@ -1100,7 +810,7 @@ const checkClips = async () => {
         if (post) {
           if (telegramDryRun()) {
             console.log(`[liveScores] telegram goal dry run: ${post.key} for ${job.match.home} vs ${job.match.away}`);
-            await markTelegramSeen(post, { dryRun: true });
+            await markTelegramSeen(post, { dryRun: true, captionKey: captionKeyOf(post) });
             pendingClips.delete(id);
             continue;
           }
@@ -1116,7 +826,7 @@ const checkClips = async () => {
                 if (await guardedSend(sock, "liveScores telegram goal", jid, { video: buffer, mimetype: "video/mp4", caption })) delivered += 1;
               }
               if (delivered > 0) {
-                await markTelegramSeen(post, { usedFor: `${job.match.home} vs ${job.match.away}` });
+                await markTelegramSeen(post, { usedFor: `${job.match.home} vs ${job.match.away}`, captionKey: captionKeyOf(post) });
                 sent = true;
                 console.log(`[liveScores] telegram goal video posted for ${job.match.home} vs ${job.match.away} from ${post.key} to ${delivered}/${groups.length} groups`);
               } else {
@@ -1140,10 +850,9 @@ const checkClips = async () => {
 
       job.tries += 1;
       if (job.tries >= CLIP_MAX_TRIES) {
-        // No YouTube link fallback (Alphabolt, 2026-12-06: "remove those
-        // stupid YouTube links, send goal videos"). If no Telegram video
-        // matched after all retries, the hunt ends quietly; the goal text
-        // update already went out.
+        // No fallback of any kind (owner, 2026-12-10: @Futbol_Goals_
+        // Highlights only). If no video matched after all retries, the
+        // hunt ends quietly; the goal text update already went out.
         console.log(`[liveScores] no telegram goal video found for ${job.match.home} vs ${job.match.away} after ${job.tries} tries, giving up (no youtube fallback)`);
         pendingClips.delete(id);
       } else {
@@ -1154,6 +863,77 @@ const checkClips = async () => {
     checkingClips = false;
     savePendingClips();
   }
+};
+
+
+// Channel sweep (2026-12-10, owner: channel had 19 videos, bot sent 2).
+// Root causes yesterday: bot still used the old sparse channels, and any
+// goal scored while the bot was dead/restarting never triggered a hunt
+// because first-sighting seeds silently. This sweep closes both: every
+// minute it scans ONLY @Futbol_Goals_Highlights for fresh structured goal
+// posts, matches them to a tracked covered match by teams + exact score
+// state, and queues a hunt even if Flashscore detection was missed.
+// Duplicate posts of the same goal (channel posted Beier twice) are
+// marked seen once the caption has been used, never resent.
+let sweepingChannel = false;
+const sideTokens = (name) =>
+  new Set(normName(name).split(" ").filter((t) => t.length >= 3 && !["fc","the","club"].includes(t)));
+const sideOverlap = (a, b) => {
+  const ta = sideTokens(a); const tb = sideTokens(b);
+  for (const t of ta) if (tb.has(t)) return true;
+  // Flashscore abbreviations: Atl. Madrid, Inter, PSV, Dortmund
+  const alias = { atl:"atletico", inter:"milan", psv:"eindhoven", dortmund:"borussia" };
+  for (const t of ta) if (alias[t] && tb.has(alias[t])) return true;
+  for (const t of tb) if (alias[t] && ta.has(alias[t])) return true;
+  return false;
+};
+const sweepChannelGoals = async () => {
+  if (sweepingChannel || !state.size) return;
+  sweepingChannel = true;
+  try {
+    const posts = await fetchChannelPosts(ONLY_CHANNEL, { pages: 2 });
+    const now = Date.now();
+    for (const post of posts) {
+      if (!post.videoUrl || !post.timeMs) continue;
+      if (now - post.timeMs > 70 * 60_000 || post.timeMs > now + 5 * 60_000) continue;
+      const cap = parseGoalCaption(post.text);
+      if (!cap || cap.homeScore + cap.awayScore < 1) continue;
+      if (await isTelegramSeen(post.key)) continue;
+      if (await hasUsedCaption(post)) {
+        await markTelegramSeen(post, { duplicateOfUsed: true, captionKey: captionKeyOf(post) });
+        continue;
+      }
+      const match = [...state.values()].find((m) =>
+        sideOverlap(cap.home, m.homeFull || m.home) &&
+        sideOverlap(cap.away, m.awayFull || m.away) &&
+        cap.homeScore <= Math.max(m.homeScore, (m.goals||[]).length) &&
+        cap.awayScore <= Math.max(m.awayScore, (m.goals||[]).length));
+      if (!match) continue;
+      // Score state must be real: either a goal in the incident list
+      // produced exactly this score, or it equals the current score.
+      const goalIdx = (match.goals || []).findIndex((g, i) => {
+        const snap = scoreAfterGoal(match, i);
+        return snap.home === cap.homeScore && snap.away === cap.awayScore;
+      });
+      const equalsCurrent = match.homeScore === cap.homeScore && match.awayScore === cap.awayScore;
+      if (goalIdx < 0 && !equalsCurrent) continue;
+      const dupPending = [...pendingClips.values()].some((j) =>
+        j.postKey === post.key ||
+        (j.match?.id === match.id && j.scoreHome === cap.homeScore && j.scoreAway === cap.awayScore));
+      if (dupPending) continue;
+      const goal = goalIdx >= 0 ? match.goals[goalIdx] : { player: cap.scorer, minute: "" };
+      pendingClips.set(`clip${++clipSeq}`, {
+        match, goal, tries: 0, nextTryAt: now,
+        goalTimeMs: post.timeMs - 120_000,
+        scoreHome: cap.homeScore, scoreAway: cap.awayScore,
+        postKey: post.key,
+      });
+      savePendingClips();
+      console.log(`[liveScores] channel sweep queued goal video hunt ${post.key} for ${match.home} ${cap.homeScore}-${cap.awayScore} ${match.away}`);
+    }
+  } catch (err) {
+    console.error("[liveScores] channel sweep failed:", err.message);
+  } finally { sweepingChannel = false; }
 };
 
 // ---------- polling ----------
@@ -1184,7 +964,7 @@ const pollOnce = async () => {
       const prev = state.get(m.id);
       if (m.fromFlashscore) await enrichFlashscoreMatch(m, prev);
       updates.push(...diffMatch(prev, m));
-      // New goal(s): start hunting the goal video (Telegram first, YouTube last).
+      // New goal(s): start hunting the goal video on @Futbol_Goals_Highlights only.
       // Seen-key filter mirrors diffMatch so a goal returning after a
       // source-flip shrink never triggers a duplicate hunt.
       if (prev && m.goals.length > prev.goals.length) {
@@ -1209,10 +989,8 @@ const pollOnce = async () => {
         });
         savePendingClips();
       }
-      // Full time just happened: start hunting for the official highlights
-      if (prev && prev.state !== "post" && m.state === "post" && !pendingHighlights.has(m.id)) {
-        pendingHighlights.set(m.id, { match: m, tries: 0, nextTryAt: Date.now() + HIGHLIGHT_FIRST_TRY_MS });
-      }
+      // Full time: no highlights hunt. Goal videos already went out per
+      // goal from @Futbol_Goals_Highlights, the only video source.
       state.set(m.id, m);
     }
     // Drop matches no source lists any more (day rolled over)
@@ -1252,8 +1030,8 @@ const startLiveScores = () => {
     baselineTelegramGoals().catch((e) => console.error("[telegramGoals] baseline failed:", e.message));
   }, 30_000).unref();
   setInterval(pollOnce, POLL_MS).unref();
-  setInterval(checkHighlights, HIGHLIGHT_CHECK_MS).unref();
   setInterval(checkClips, CLIP_CHECK_MS).unref();
+  setInterval(() => sweepChannelGoals().catch(()=>{}), CLIP_CHECK_MS).unref();
 };
 
 // On-demand text for the -scores command: today's matches, all 8 leagues.
@@ -1408,8 +1186,6 @@ export {
   LEAGUES,
   diffMatch,
   parseMatch,
-  findHighlights,
-  findGoalClip,
   fetchFlashscore,
   fetchIncidents,
   parseIncidents,

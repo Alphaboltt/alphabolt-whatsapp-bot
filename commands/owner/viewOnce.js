@@ -9,6 +9,7 @@ import {
   isViewOnceMedia,
   viewOnceKind,
   getCachedViewOnce,
+  getCachedViewOnceEntry,
 } from "../../features/viewOnce.js";
 
 // Both of the owner's numbers live in MY_NUMBER (comma separated).
@@ -71,7 +72,12 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   }
 
   try {
-    const buffer = await downloadMediaMessage(mediaMsg, "buffer", {});
+    const entry = getCachedViewOnceEntry(ctx?.stanzaId);
+    const buffer =
+      entry?.buffer ||
+      (await downloadMediaMessage(mediaMsg, "buffer", {}, {
+        reuploadRequest: sock.updateMediaMessage,
+      }));
     if (!buffer?.length) throw new Error("empty media");
     const caption = "👁️ View-once revealed.";
     return sendMessageWTyping(
