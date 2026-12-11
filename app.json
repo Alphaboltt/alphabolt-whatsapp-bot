@@ -17,10 +17,6 @@
       "description": "Tag appended to auto-saved contact names, e.g. SPM saves 'Name (SPM)'. Optional.",
       "required": false
     },
-    "GENIUS_ACCESS_SECRET": {
-      "description": "Genius token for the lyric command. Optional.",
-      "required": false
-    },
     "GOOGLE_ALLOWED_EMAILS": {
       "description": "Emails allowed to sign in to the dashboard with Google, comma-separated. Optional.",
       "required": false
@@ -82,10 +78,6 @@
       "required": true,
       "value": "-"
     },
-    "REMOVE_BG_KEY": {
-      "description": "remove.bg API key for the removebg command. Optional.",
-      "required": false
-    },
     "SESSION_SECRET": {
       "description": "Random secret that signs dashboard logins. Click Generate, or leave blank and the bot generates one itself.",
       "generator": "secret",
@@ -98,10 +90,6 @@
     "TELEGRAM_CHAT_ID": {
       "description": "Telegram chat ID for notifications. Optional.",
       "required": false
-    },
-    "TWITTER_BEARER_TOKEN": {
-      "description": "X/Twitter bearer token for the twitter command. Optional.",
-      "required": false
     }
   },
   "keywords": [
@@ -113,6 +101,6 @@
     "games"
   ],
   "name": "alphabolt-whatsapp-bot",
-  "repository": "https://github.com/WealthFinanceT/alphabolt-whatsapp-bot",
+  "repository": "https://github.com/Alphaboltt/alphabolt-whatsapp-bot",
   "stack": "container"
 }

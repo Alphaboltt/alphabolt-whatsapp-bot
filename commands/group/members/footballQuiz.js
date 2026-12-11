@@ -1,5 +1,6 @@
 import { startQuiz, stopQuiz, isQuizActive, getQuizStarter } from "../../../features/footballQuiz.js";
 import { getQuizTop } from "../../../db/quizScores.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isGroupAdmin, isOwner, prefix, updateName } = msgInfoObj;
@@ -54,7 +55,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return;
   }
 
-  // Start a game
+  // Start a game — owner only (2026-12-11)
+  if (denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
+  }
   if (isQuizActive(from)) {
     return sendMessageWTyping(from, { text: `⚽ A quiz is already running! Type *join* if entries are still open, or use ${prefix}quiz stop to end it.` }, { quoted: msg });
   }

@@ -7,16 +7,17 @@
 // BBC/Sky/ESPN/Google News/X routes are removed, not fallbacks. Every card
 // labels the channel and links the original Telegram post.
 //
-// Anti-spam (owner concern, 2026-12-10), exact limits:
-//  - same story across the 3 channels deduped by normalized token
-//    similarity >= 0.38 (or >=50% stemmed containment, 6+ shared tokens)
-//    within 6 hours (exact post id/title always deduped,
-//    persisted in MongoDB across restarts); only a Confirmed escalation of
-//    an already-posted story may post again
-//  - max 3 news cards per 5-minute window, at least 3 minutes between
-//    cards, 5 seconds between groups for the same card; excess stories are
-//    left unrecorded and reconsidered on the next poll, never burst-posted
-//  - max 6 news posts per hour per group (hard cap, group setting clamped)
+// Speed first (owner instruction 2026-12-10 evening): post immediately
+// they post. Poll every 30s, no gap between cards, every fresh usable
+// post sent straight away. Only exact duplicates (same title key, or
+// near-identical similarity >= 0.98) and ads/promos are skipped.
+// 2026-12-11 reliability fix: dedupe is exact-only now (was 0.85, which
+// dropped distinct posts that merely read alike), and a failed send is
+// queued in features/sendQueue.js with per-item retries instead of
+// relying on the Telegram preview still showing the post. Burst guard
+// only: max 20 cards/5min, 30/hour/group. Catch-up after a restart:
+// unposted items under 3h old may still post, max 5 older-than-30min
+// catch-ups per run so old backlog never floods.
 //  - ads/promos/betting/giveaway/join-channel posts skipped, emoji-only or
 //    under-40-character posts skipped, GOAL/HALF TIME/FULL TIME score posts
 //    skipped (livescore already covers them)
@@ -31,6 +32,13 @@ import mdClient from "../db/client.js";
 import { group } from "../db/groupData.js";
 import { getSock } from "../core/socketRef.js";
 import { handleSendError, isDeadGroup, guardedSend } from "../core/sendGuard.js";
+import {
+  enqueueSend,
+  dueQueuedSends,
+  markQueuedAttempt,
+  markQueuedDone,
+  removeQueuedSend,
+} from "./sendQueue.js";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
@@ -56,34 +64,40 @@ const envInt = (v, dflt) => {
 
 const CONFIG = {
   enabled: envBool(process.env.FOOTBALL_NEWS_ENABLED, true),
-  pollMs: envInt(process.env.FOOTBALL_NEWS_POLL_INTERVAL, 60_000),
+  pollMs: envInt(process.env.FOOTBALL_NEWS_POLL_INTERVAL, 30_000),
   journalistMs: envInt(process.env.FOOTBALL_NEWS_JOURNALIST_INTERVAL, 5 * 60_000),
-  maxPerHourDefault: Math.min(6, envInt(process.env.FOOTBALL_NEWS_MAX_PER_HOUR, 6)),
+  maxPerHourDefault: Math.min(30, envInt(process.env.FOOTBALL_NEWS_MAX_PER_HOUR, 30)),
   rumoursDefault: envBool(process.env.FOOTBALL_NEWS_RUMOURS_ENABLED, true),
   breakingDefault: envBool(process.env.FOOTBALL_NEWS_BREAKING_ENABLED, true),
   aiSummary: envBool(process.env.FOOTBALL_NEWS_AI_SUMMARY, true),
-  top5Only: envBool(process.env.FOOTBALL_NEWS_TOP5_ONLY, true),
+  top5Only: envBool(process.env.FOOTBALL_NEWS_TOP5_ONLY, false),
   extraGroupJid: (process.env.FOOTBALL_NEWS_GROUP_JID || "").trim(),
 };
 
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 const CLUSTER_WINDOW_MS = 24 * 60 * 60_000;
-const SIMILARITY_THRESHOLD = 0.38;
+const SIMILARITY_THRESHOLD = 0.98; // 2026-12-11: exact-only dedupe (was 0.85)
 const DEDUPE_WINDOW_MS = 6 * 60 * 60_000;
-const MAX_CARDS_PER_WINDOW = 3;
+const MAX_CARDS_PER_WINDOW = 20;
 const CARD_WINDOW_MS = 5 * 60_000;
-const MIN_CARD_GAP_MS = 3 * 60_000;
-const HARD_MAX_PER_HOUR = 6;
+const MIN_CARD_GAP_MS = 0;
+const HARD_MAX_PER_HOUR = 30;
 const CONCURRENCY = 4;
-const SEND_GAP_MS = 5_000;
-const TICK_MS = 15_000;
+const SEND_GAP_MS = 1_000;
+const TICK_MS = 5_000;
+const CATCHUP_MAX_AGE_MS = 9 * 60 * 60_000; // 2026-12-11: overnight/outage recovery, was 3h
+const MORNING_CATCHUP_CAP = 10; // 07:00 WAT catch-up cap (separate from CATCHUP_MAX_PER_RUN)
+const CATCHUP_FRESH_MS = 30 * 60_000;
+const CATCHUP_MAX_PER_RUN = 5;
+let catchupsSent = 0;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-// Same-story test across channels: Jaccard >= 0.38, or one headline mostly
-// contained in the other (>= 60% of the shorter, at least 4 shared tokens).
-// Containment catches a short Romano post inside a long Vetland post (live
-// Emery example 2026-12-10: Jaccard only 0.27, stemmed containment 0.57).
+// Same-story test across channels: Jaccard >= 0.98, or one headline
+// almost entirely contained in the other (>= 98% of the shorter, at
+// least 4 shared tokens). 2026-12-11: exact-only dedupe; the old 0.38
+// Jaccard / 0.85 containment clustered distinct posts that merely read
+// alike and dropped them as duplicates.
 const stemToken = (t) => (t.length >= 5 ? t.replace(/(ing|ed|es|s)$/, "") : t);
 const storySimilarity = (a, b) => {
   if (!a.size || !b.size) return 0;
@@ -92,8 +106,8 @@ const storySimilarity = (a, b) => {
   let inter = 0;
   for (const t of sa) if (sb.has(t)) inter += 1;
   const jaccard = inter / (sa.size + sb.size - inter);
-  const containment = inter >= 6 ? inter / Math.min(sa.size, sb.size) : 0;
-  return Math.max(jaccard, containment >= 0.5 ? containment : 0);
+  const containment = inter >= 8 ? inter / Math.min(sa.size, sb.size) : 0;
+  return Math.max(jaccard, containment >= 0.98 ? containment : 0);
 };
 
 const itemsCol = () => mdClient.db("MyBotDataDB").collection("FootballNewsItems");
@@ -114,10 +128,11 @@ const groupSendLog = new Map(); // groupJid -> [timestamps]
 let lastCardAt = 0;
 const cardSendTimes = []; // global anti-spam window
 
+// Priority order: Fabrizio and Ornstein first, Vetland last.
 const TELEGRAM_CHANNELS = [
-  { id: "tg-vetland", name: "@vetland_sports_football1", channel: "vetland_sports_football1" },
   { id: "tg-fabrizio", name: "@FabrizioRomanoTG", channel: "FabrizioRomanoTG" },
   { id: "tg-ornstein", name: "@David_Ornstein", channel: "David_Ornstein" },
+  { id: "tg-vetland", name: "@vetland_sports_football1", channel: "vetland_sports_football1" },
 ];
 
 const buildSources = () => {
@@ -191,7 +206,7 @@ const cleanPostText = (text) =>
     .trim();
 
 const SPAM_RE =
-  /\b(betting|bet now|odds boost|promo code|promocode|sponsored|advertisement|giveaway|join (our|the) channel|subscribe|1xbet|betway|sportybet|download (the )?app|link in bio|free bets?|casino|vip tips?)\b/i;
+  /\b(betting|bet now|odds boost|promo code|promocode|sponsored|advertisement|giveaway|join (our|the) channel|subscribe|1xbet|betway|sportybet|download (the )?app|link in bio|free bets?|casino|vip tips?|new youtube video|youtube video uploaded)\b/i;
 const SCORE_POST_RE = /^(⚽️?\s*)?(goal\b|full[ -]?time\b|half[ -]?time\b|⏱️?\s*(full|half)[ -]?time\b)/i;
 
 const isSpamPost = (text) => {
@@ -389,10 +404,11 @@ const loadState = async () => {
 // --- AI summary (Groq, optional, deterministic fallback) ---------------------
 const aiSummarize = async (item) => {
   if (!CONFIG.aiSummary || !process.env.GROQ_API_KEY || !item.desc) return item.desc;
+  if (item.sourceId === "tg-fabrizio" || item.sourceId === "tg-ornstein") return item.desc; // their posts are already concise, no AI delay
   try {
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(4_000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
@@ -466,16 +482,15 @@ const downloadImage = async (url) => {
 };
 
 const sendCard = async (sock, groupJid, item, text) => {
-  // Image with caption when the feed provides one and the card fits the
-  // WhatsApp caption limit; plain text otherwise.
+  // Returns true when delivered (guardedSend already retries transient
+  // failures twice). Callers queue on false instead of dropping the card.
   if (item.image && text.length <= 1000) {
     const buf = await downloadImage(item.image);
     if (buf) {
-      await guardedSend(sock, "footballNews", groupJid, { image: buf, caption: text });
-      return;
+      return guardedSend(sock, "footballNews", groupJid, { image: buf, caption: text });
     }
   }
-  await guardedSend(sock, "footballNews", groupJid, { text });
+  return guardedSend(sock, "footballNews", groupJid, { text });
 };
 
 // --- Per-group settings ---------------------------------------------------------
@@ -490,7 +505,8 @@ const DEFAULT_SETTINGS = {
 
 const groupSettings = (doc) => {
   const s = { ...DEFAULT_SETTINGS, ...(doc?.newsSettings || {}) };
-  s.maxPerHour = Math.max(1, Math.min(HARD_MAX_PER_HOUR, s.maxPerHour || HARD_MAX_PER_HOUR));
+  if (!s.maxPerHour || s.maxPerHour <= 6) s.maxPerHour = HARD_MAX_PER_HOUR; // old 6/hour default migrated
+  s.maxPerHour = Math.max(1, Math.min(HARD_MAX_PER_HOUR, s.maxPerHour));
   return s;
 };
 
@@ -499,6 +515,47 @@ const inQuietHours = (settings) => {
   const { quietFrom, quietUntil } = settings;
   if (quietFrom === quietUntil) return false;
   return quietFrom > quietUntil ? h >= quietFrom || h < quietUntil : h >= quietFrom && h < quietUntil;
+};
+
+// --- Morning catch-up (2026-12-11, owner: "never let it happen again") -------
+// Quiet hours 23:00-07:00 WAT used to silently drop overnight news: items
+// were recorded posted:false but the 3h catch-up cap and the 20-post feed
+// roll-off meant they were never re-seen after 07:00. Now they queue in the
+// DB and are sent at 07:00 WAT, newest first, capped at 10.
+const WAT_OFFSET_MS = 60 * 60_000; // WAT is UTC+1, no DST
+export const watDateString = (ts = Date.now()) => {
+  const d = new Date(ts + WAT_OFFSET_MS);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+};
+// Start/end (ms) of the quiet period that just ended at 07:00 WAT today:
+// 23:00 WAT yesterday -> 07:00 WAT today.
+export const quietWindowFor = (nowMs = Date.now()) => {
+  const wat = new Date(nowMs + WAT_OFFSET_MS);
+  const y = wat.getUTCFullYear(), m = wat.getUTCMonth(), d = wat.getUTCDate();
+  return {
+    startMs: Date.UTC(y, m, d - 1, 22, 0, 0), // 23:00 WAT = 22:00 UTC
+    endMs: Date.UTC(y, m, d, 6, 0, 0), // 07:00 WAT = 06:00 UTC
+  };
+};
+// Pick morning catch-up items from DB docs: unposted, inside the quiet
+// window (or at most 9h old), newest first, one per story cluster/title,
+// capped. Pure, so tests can drive it without Mongo.
+export const selectMorningCatchup = (docs, nowMs = Date.now(), cap = MORNING_CATCHUP_CAP) => {
+  const { startMs, endMs } = quietWindowFor(nowMs);
+  const oldest = nowMs - CATCHUP_MAX_AGE_MS;
+  const seen = new Set();
+  const out = [];
+  for (const doc of [...docs].sort((a, b) => (b.time instanceof Date ? b.time.getTime() : b.time) - (a.time instanceof Date ? a.time.getTime() : a.time))) {
+    if (out.length >= cap) break;
+    if (doc.posted || doc.baseline || doc.legacy) continue;
+    const t = doc.time instanceof Date ? doc.time.getTime() : doc.time;
+    if (!t || t < Math.max(startMs, oldest) || t > endMs + 60_000) continue;
+    const story = doc.clusterId || doc.titleKey || doc._id;
+    if (seen.has(story)) continue;
+    seen.add(story);
+    out.push(doc);
+  }
+  return out;
 };
 
 const underHourlyCap = (groupJid, maxPerHour) => {
@@ -522,7 +579,7 @@ const groupAccepts = (settings, { credibility, category, breaking }) => {
 };
 
 // --- Core processing --------------------------------------------------------------
-const processItems = async (items, { seedOnly = false } = {}) => {
+const processItems = async (items, { seedOnly = false, morningCatchup = false } = {}) => {
   const sock = getSock();
   const cutoff = Date.now() - MAX_AGE_MS;
   const fresh = items.filter((it) => it.time >= cutoff).sort((a, b) => a.time - b.time);
@@ -556,14 +613,19 @@ const processItems = async (items, { seedOnly = false } = {}) => {
   for (const item of fresh) {
     const id = articleId(item);
     const key = titleKey(item.title);
-    if (recentItems.some((r) => r._id === id || r.titleKey === key)) continue;
+    const existing = recentItems.find((r) => r._id === id);
+    const isCatchup = !!existing && !existing.posted;
+    if (existing?.posted) continue;
+    if (!existing && recentItems.some((r) => r.titleKey === key && r.posted)) continue;
+    if (isCatchup && Date.now() - item.time > CATCHUP_MAX_AGE_MS) continue;
+    if (!morningCatchup && isCatchup && Date.now() - item.time > CATCHUP_FRESH_MS && catchupsSent >= CATCHUP_MAX_PER_RUN) continue;
 
     const tokens = headlineTokens(item.title);
     // Story clustering: same story already seen from another outlet?
     let cluster = null;
     let bestSim = 0;
     for (const r of recentItems) {
-      if (!r.tokens?.size) continue;
+      if (r._id === id || !r.tokens?.size) continue;
       if (Math.abs(item.time - r.time) > DEDUPE_WINDOW_MS) continue;
       const sim = storySimilarity(tokens, r.tokens);
       if (sim > bestSim) {
@@ -581,8 +643,13 @@ const processItems = async (items, { seedOnly = false } = {}) => {
     const category = classifyCategory(item, credibility);
     const breaking = isBreaking(item, credibility, category);
 
-    const record = { _id: id, title: item.title, titleKey: key, tokens, clusterId, credibility, source: item.source, time: item.time, posted: false };
-    recentItems.push(record);
+    // Record BEFORE the burst guard: a blocked fresh post used to be
+    // `continue`d away unrecorded, so if the feed rolled off before the
+    // next poll it was lost forever. Now it is saved posted:false and
+    // recovered by the send queue / morning catch-up.
+    const record = existing || { _id: id, title: item.title, titleKey: key, tokens, clusterId, credibility, source: item.source, time: item.time, posted: false };
+    Object.assign(record, { title: item.title, titleKey: key, tokens, clusterId, credibility, source: item.source, time: item.time });
+    if (!existing) recentItems.push(record);
     await saveItem({
       _id: id,
       title: item.title,
@@ -593,11 +660,21 @@ const processItems = async (items, { seedOnly = false } = {}) => {
       credibility,
       category: category.primary,
       tags: category.tags,
+      desc: item.desc || "",
+      image: item.image || "",
       source: item.source,
       journalist: item.journalist || "",
       time: new Date(item.time),
       posted: false,
     });
+
+    // Burst guard checked AFTER recording, so a blocked fresh post is
+    // reconsidered from the DB/queue instead of being permanently lost.
+    const nowMs0 = Date.now();
+    while (cardSendTimes.length && nowMs0 - cardSendTimes[0] > CARD_WINDOW_MS) cardSendTimes.shift();
+    const willPost = !(isDup && !(credibility === "confirmed" && cluster.credibility !== "confirmed" && cluster.posted))
+      && !(CONFIG.top5Only && !isTop5(item, category)) && docs.length && sock?.user;
+    if (willPost && cardSendTimes.length >= MAX_CARDS_PER_WINDOW) continue;
 
     // Duplicate story: only repost when credibility escalates to Confirmed.
     if (isDup && !(credibility === "confirmed" && cluster.credibility !== "confirmed" && cluster.posted)) {
@@ -607,15 +684,7 @@ const processItems = async (items, { seedOnly = false } = {}) => {
     // never reprocessed, but not posted to groups.
     if (CONFIG.top5Only && !isTop5(item, category)) continue;
     if (!docs.length || !sock?.user) continue;
-    // Anti-spam budget: max 3 cards / 5 min, 3 min between cards. A major
-    // story (breaking or Confirmed) may skip the spacing, never the window
-    // cap or the per-group hourly cap. Blocked stories stay recorded as
-    // unposted duplicates-suppressed, so they cannot burst out later.
-    const nowMs = Date.now();
-    while (cardSendTimes.length && nowMs - cardSendTimes[0] > CARD_WINDOW_MS) cardSendTimes.shift();
-    const major = breaking || credibility === "confirmed";
-    if (cardSendTimes.length >= MAX_CARDS_PER_WINDOW) continue;
-    if (!major && lastCardAt && nowMs - lastCardAt < MIN_CARD_GAP_MS) continue;
+    // No gap between cards: send immediately.
 
     const summary = await aiSummarize(item);
     const text = await formatNewsCard(item, { credibility, category, summary });
@@ -624,17 +693,36 @@ const processItems = async (items, { seedOnly = false } = {}) => {
       const settings = groupSettings(d);
       if (inQuietHours(settings)) continue;
       if (!groupAccepts(settings, { credibility, category, breaking })) continue;
-      if (!underHourlyCap(d._id, settings.maxPerHour)) continue;
+      if (!underHourlyCap(d._id, settings.maxPerHour)) {
+        // Hourly cap hit: queue for retry instead of dropping the card.
+        if (!isDeadGroup(d._id)) {
+          enqueueSend("footballNews", d._id, { id, text, image: item.image || "", title: item.title, source: item.source, link: item.link, time: item.time }, "hourly cap reached");
+        }
+        continue;
+      }
       try {
-        await sendCard(sock, d._id, item, text);
-        noteSent(d._id);
-        sentTo += 1;
+        const ok = await sendCard(sock, d._id, item, text);
+        if (ok) {
+          noteSent(d._id);
+          sentTo += 1;
+          // A live re-attempt succeeding must clear any queued retry
+          // for the same group+item, or the drain would resend it.
+          removeQueuedSend(`footballNews:${d._id}:${id}`);
+        } else if (!isDeadGroup(d._id)) {
+          // Send failed after guardedSend's own retries: queue it with
+          // per-item retry logging instead of losing it.
+          enqueueSend("footballNews", d._id, { id, text, image: item.image || "", title: item.title, source: item.source, link: item.link, time: item.time }, "send failed");
+        }
         await new Promise((r) => setTimeout(r, SEND_GAP_MS));
       } catch (err) {
         await handleSendError(sock, "footballNews", d._id, err);
+        if (!isDeadGroup(d._id)) {
+          enqueueSend("footballNews", d._id, { id, text, image: item.image || "", title: item.title, source: item.source, link: item.link, time: item.time }, err?.message || String(err));
+        }
       }
     }
     if (sentTo) {
+      if (isCatchup && Date.now() - item.time > CATCHUP_FRESH_MS) catchupsSent += 1;
       lastCardAt = Date.now();
       cardSendTimes.push(lastCardAt);
       record.posted = true;
@@ -657,32 +745,90 @@ const processItems = async (items, { seedOnly = false } = {}) => {
   }
 };
 
-// --- Polling -----------------------------------------------------------------------
-const pollSource = async (feed) => {
+// --- Persistent send queue drain (2026-12-11) ---------------------------
+// Retries failed/capped news sends from features/sendQueue.js. Runs every
+// tick; each due entry is attempted once, then re-queued with backoff or
+// dropped after MAX_QUEUE_ATTEMPTS. Quiet-hours groups are left queued
+// (the 07:00 morning catch-up covers them). A group that turned news
+// off, or is now dead, has its entries dropped instead of retried.
+let drainingQueue = false;
+const processSendQueue = async () => {
+  if (drainingQueue) return;
+  const due = dueQueuedSends().filter((i) => i.engine === "footballNews");
+  if (!due.length) return;
+  const sock = getSock();
+  if (!sock?.user) return;
+  drainingQueue = true;
   try {
-    const { notModified, items } = await fetchFeedOnce(feed);
-    feed.failures = 0;
-    feed.lastOkAt = Date.now();
-    feed.lastError = "";
-    feed.nextDue = Date.now() + feed.interval;
-    if (!notModified) {
-      feed.itemsSeen += items.length;
-      const all = items;
-      if (!feed.bootstrapped) {
-        // First successful poll of this source ever: baseline only.
-        feed.bootstrapped = true;
-        await processItems(all, { seedOnly: true });
-      } else {
-        await processItems(all);
-      }
+    let docs = [];
+    try {
+      docs = await group.find({ _id: { $in: due.map((i) => i.groupJid) } }).toArray();
+    } catch (err) {
+      console.error("[footballNews] queue group load failed:", err.message);
+      return;
     }
-  } catch (err) {
-    feed.failures += 1;
-    feed.lastError = err.message || String(err);
-    const backoff = Math.min(30 * 60_000, feed.interval * 2 ** feed.failures);
-    feed.nextDue = Date.now() + backoff;
-    console.error(`[footballNews] ${feed.name} failed (${feed.failures}x, retry in ${Math.round(backoff / 1000)}s):`, feed.lastError);
+    const byId = new Map(docs.map((d) => [d._id, d]));
+    for (const entry of due) {
+      const doc = byId.get(entry.groupJid);
+      if (!doc?.isNewsOn) { markQueuedDone(entry.id); continue; }
+      if (isDeadGroup(entry.groupJid)) { markQueuedDone(entry.id); continue; }
+      const settings = groupSettings(doc);
+      if (inQuietHours(settings)) continue;
+      if (!underHourlyCap(entry.groupJid, settings.maxPerHour)) continue;
+      const p = entry.payload || {};
+      const ok = await sendCard(sock, entry.groupJid, { image: p.image || "" }, p.text || "");
+      if (ok) {
+        noteSent(entry.groupJid);
+        markQueuedDone(entry.id);
+        await saveItem({ _id: p.id, posted: true, postedAt: new Date() });
+        console.log(`[footballNews] queue retry delivered "${(p.title || "").slice(0, 60)}" to ${entry.groupJid}`);
+      } else {
+        markQueuedAttempt(entry.id, "send failed");
+      }
+      await new Promise((r) => setTimeout(r, SEND_GAP_MS));
+    }
+  } finally {
+    drainingQueue = false;
   }
+};
+
+// --- Polling -----------------------------------------------------------------------
+// 2026-12-11: a transient fetch failure no longer backs the source off
+// for up to 30 minutes. Each poll retries in-poll (up to 3 attempts,
+// 2s/5s apart, curl then Bun fetch each time via fetchFeedOnce), and
+// the post-failure backoff is capped at 5 minutes.
+const pollSource = async (feed) => {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { notModified, items } = await fetchFeedOnce(feed);
+      feed.failures = 0;
+      feed.lastOkAt = Date.now();
+      feed.lastError = "";
+      feed.nextDue = Date.now() + feed.interval;
+      if (!notModified) {
+        feed.itemsSeen += items.length;
+        const all = items;
+        if (!feed.bootstrapped) {
+          // First successful poll of this source ever: baseline only.
+          feed.bootstrapped = true;
+          await processItems(all, { seedOnly: true });
+        } else {
+          await processItems(all);
+        }
+      }
+      saveSourceHealth(feed);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, attempt === 0 ? 2_000 : 5_000));
+    }
+  }
+  feed.failures += 1;
+  feed.lastError = lastErr?.message || String(lastErr);
+  const backoff = Math.min(5 * 60_000, feed.interval * 2 ** feed.failures);
+  feed.nextDue = Date.now() + backoff;
+  console.error(`[footballNews] ${feed.name} failed (${feed.failures}x, retry in ${Math.round(backoff / 1000)}s):`, feed.lastError);
   saveSourceHealth(feed);
 };
 
@@ -691,18 +837,52 @@ const tick = async () => {
   ticking = true;
   try {
     const now = Date.now();
+    catchupsSent = 0; // per-tick budget (2026-12-11: was never reset, so after 5 catch-ups ever, none could ever run again)
     const due = sources.filter((s) => s.nextDue <= now);
     if (due.length) {
       lastPollAt = now;
-      for (let i = 0; i < due.length; i += CONCURRENCY) {
-        await Promise.allSettled(due.slice(i, i + CONCURRENCY).map((f) => pollSource(f)));
-      }
+      for (const f of due) await pollSource(f); // priority order: Fabrizio, Ornstein, Vetland
     }
+    // Retry failed/capped sends from the persistent queue (2026-12-11).
+    await processSendQueue().catch((e) => console.error("[footballNews] send queue:", e.message));
+    await runMorningCatchup().catch((e) => console.error("[footballNews] morning catch-up:", e.message));
   } catch (err) {
     console.error("[footballNews tick]", err.message);
   } finally {
     ticking = false;
   }
+};
+
+// 07:00 WAT morning catch-up: send queued overnight items (posted:false in
+// the DB) newest first, cap 10. Runs once per WAT day; if the bot restarts
+// after 07:00 with items still pending, the next tick sends them instead of
+// waiting for tomorrow.
+let morningCatchupDoneFor = "";
+const runMorningCatchup = async () => {
+  if (watHour() < 7) return;
+  const today = watDateString();
+  if (morningCatchupDoneFor === today) return;
+  morningCatchupDoneFor = today;
+  const docs = await itemsCol()
+    .find({ posted: false, legacy: { $ne: true }, time: { $gte: new Date(Date.now() - CATCHUP_MAX_AGE_MS) } })
+    .sort({ time: -1 })
+    .limit(200)
+    .toArray();
+  const picked = selectMorningCatchup(docs);
+  if (!picked.length) return;
+  const items = picked.map((d) => ({
+    title: d.title,
+    link: d.url,
+    guid: d._id,
+    desc: d.desc || "",
+    image: d.image || "",
+    source: d.source,
+    sourceId: d.source === "@FabrizioRomanoTG" ? "tg-fabrizio" : d.source === "@David_Ornstein" ? "tg-ornstein" : d.source === "@vetland_sports_football1" ? "tg-vetland" : "",
+    journalist: d.journalist || "",
+    time: d.time instanceof Date ? d.time.getTime() : d.time,
+  }));
+  console.log(`[footballNews] morning catch-up: sending ${items.length} queued overnight item(s)`);
+  await processItems(items, { morningCatchup: true });
 };
 
 const refreshNewsNow = async () => {
@@ -823,10 +1003,10 @@ const startFootballNews = () => {
     .finally(() => {
       // Stagger first polls so startup does not fire 30+ requests at once.
       sources.forEach((s, i) => {
-        s.nextDue = Date.now() + 45_000 + i * 2_000;
+        s.nextDue = Date.now() + 3_000 + i * 1_000;
       });
       setInterval(() => tick().catch((e) => console.error("[footballNews] tick:", e.message)), TICK_MS).unref();
-      console.log(`[footballNews] engine started: ${sources.length} Telegram channels only (${sources.map((x) => x.name).join(", ")}) every ${CONFIG.pollMs / 1000}s, anti-spam max ${MAX_CARDS_PER_WINDOW} cards/5min, ${MIN_CARD_GAP_MS / 60000}min gap, ${HARD_MAX_PER_HOUR}/hour/group, top5Only: ${CONFIG.top5Only}`);
+      console.log(`[footballNews] engine started: ${sources.length} Telegram channels only (${sources.map((x) => x.name).join(", ")}) every ${CONFIG.pollMs / 1000}s, immediate posting, burst guard ${MAX_CARDS_PER_WINDOW} cards/5min, no card gap, ${HARD_MAX_PER_HOUR}/hour/group, top5Only: ${CONFIG.top5Only}`);
     });
 };
 
@@ -851,4 +1031,9 @@ export {
   TELEGRAM_CHANNELS,
   storySimilarity,
   articleId,
+  // exported for tests (quietWindowFor, watDateString, selectMorningCatchup
+  // are already exported at definition)
+  CATCHUP_MAX_AGE_MS,
+  CATCHUP_MAX_PER_RUN,
+  MORNING_CATCHUP_CAP,
 };

@@ -14,7 +14,7 @@ import {
 
 // Both of the owner's numbers live in MY_NUMBER (comma separated).
 export const isOwnerSender = (msg, msgInfoObj) => {
-  if (msg?.key?.fromMe) return true;
+  if (msg?.key?.fromMe || msgInfoObj?.isOwner) return true;
   const ownerNumbers = (process.env.MY_NUMBER || "")
     .split(",")
     .map((n) => n.replace(/\D/g, ""))

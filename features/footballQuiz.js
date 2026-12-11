@@ -3,10 +3,12 @@ import CLUBS from "./clubQuestions.js";
 import { addQuizPoints } from "../db/quizScores.js";
 import mdClient from "../db/client.js";
 import { wasSentByBot } from "../core/socket.js";
+import { playerDifficulty } from "../utils/playerDifficulty.js";
+import { getPNFromLID, isLID, isPN } from "../utils/lid.js";
 
 const PREFIX = process.env.PREFIX || "-";
-const JOIN_TIME_MS = 30_000;
-const CLUB_TIME_MS = 20_000;
+const JOIN_TIME_MS = 60_000;
+const CLUB_TIME_MS = 40_000;
 const QUESTION_TIME_MS = 15_000;
 const SPEED_BONUS_MS = 5_000;
 const BASE_POINTS = 10;
@@ -47,7 +49,10 @@ const isAdminMsg = (msg) => {
 // Rough difficulty from the question itself (the bank has no difficulty tags):
 // long career chains and number/year/record questions are hard; short career
 // paths and one-club questions are easy; true/false is always normal.
+// Questions tagged hard: true (the hard bank and hard club questions) are
+// always hard, whatever their wording.
 const difficultyOf = (q) => {
+  if (q.hard) return "hard";
   if (q.cat === "truefalse") return "normal";
   if (q.cat === "career") {
     if (/one club/i.test(q.q)) return "easy";
@@ -63,7 +68,6 @@ const difficultyOf = (q) => {
 
 // Questions already used in a group are remembered in MongoDB so a new game
 // never repeats them until the whole pool has been played through.
-const qKey = (q, prefix) => `${prefix}|${q.q}`;
 const usedCol = () => mdClient.db("MyBotDataDB").collection("QuizUsedQuestions");
 const loadUsed = async (groupJid) => {
   try {
@@ -188,35 +192,115 @@ const matchClub = (text) => {
   return null;
 };
 
+// Club pick is compulsory (Alphabolt, 2026-12-11): a player who does not
+// pick a club in time is kicked out of the game, so nobody can play the
+// club questions without a club. Pure helper, unit-tested.
+const splitClubPickers = (players) => ({
+  kept: players.filter((p) => p.club),
+  kicked: players.filter((p) => !p.club),
+});
+// the per-player list beats the admin tier — hard-listed players draw
+// hard first even if they are a group admin, and the owners draw easy
+// first even when their number is not recognised as an admin (e.g. LID
+// vs phone JID mismatch). Everyone else keeps the admin/non-admin tiers.
+// Listed players NEVER fall through to the opposite tier: hard-listed
+// players draw hard, then normal, and only touch easy when the whole
+// bank is exhausted (see drawFor); easy-listed players draw easy, then
+// normal, and only touch hard when the whole bank is exhausted.
+// Answer-checking leniency (isAdmin) is untouched — only difficulty.
+const queueTiers = (player) => {
+  const diff = playerDifficulty(player.num || player.jid.split("@")[0]);
+  if (diff === "hard") return ["hard", "normal"];
+  if (diff === "easy") return ["easy", "normal"];
+  return player.isAdmin ? ["easy", "normal", "hard"] : ["hard", "normal", "easy"];
+};
+
+// The prefix a question is remembered under in the used set: career
+// questions under "career", everything else (trivia / club / truefalse)
+// under "mixed". Club-pool questions use their club key as prefix.
+const keyFor = (q) => (q.cat === "career" ? "career" : "mixed");
+const qKey = (q, prefix) => `${prefix}|${q.q}`;
+// A question counts as used if it was played under ANY prefix (a club
+// question and a mixed question with the same text are the same question).
+const isUsedAnywhere = (q, used) => {
+  if (used.has(qKey(q, keyFor(q)))) return true;
+  for (const club of Object.keys(CLUBS)) if (used.has(qKey(q, club))) return true;
+  return false;
+};
+const isDealtAnywhere = (q, dealt) => {
+  if (dealt.has(qKey(q, keyFor(q)))) return true;
+  for (const club of Object.keys(CLUBS)) if (dealt.has(qKey(q, club))) return true;
+  return false;
+};
+// Every question in the whole bank, each with the prefix it is remembered
+// under, for the full-bank fallback (see drawFor).
+const allBankQuestions = () => {
+  const out = [];
+  for (const q of QUESTIONS) out.push({ q, prefix: keyFor(q) });
+  for (const [club, data] of Object.entries(CLUBS)) {
+    for (const q of data.questions) out.push({ q, prefix: club });
+  }
+  return out;
+};
+
 // Build every player's queue from shared pools. A question dealt to one
 // player is never dealt to another in the same game, and questions used in
-// earlier games in this group are skipped until the pool runs out (then that
-// pool's memory resets). Admin players draw easy questions first; everyone
-// else draws hard ones first.
+// earlier games in this group are skipped until the FULL bank (every pool:
+// mixed, career and all nine club pools) is exhausted — a pool running dry
+// no longer resets that pool's used marks, it draws from the rest of the
+// bank instead, so questions stop repeating constantly. Per-player
+// difficulty (queueTiers) decides the draw order; admins without a list
+// entry draw easy first, everyone else draws hard first. Returns the
+// dealt set so the game can keep it for mid-game escalation draws.
 const buildQueues = (players, used) => {
   const dealt = new Set();
-  const drawFor = (player, pool, prefix) => {
-    let avail = pool.filter((q) => !used.has(qKey(q, prefix)) && !dealt.has(qKey(q, prefix)));
-    if (!avail.length) {
-      // Pool fully played through: forget this pool's used marks and start over,
-      // still avoiding questions already dealt in this game.
-      pool.forEach((q) => used.delete(qKey(q, prefix)));
-      avail = pool.filter((q) => !dealt.has(qKey(q, prefix)));
-    }
-    const tiers = player.isAdmin ? ["easy", "normal", "hard"] : ["hard", "normal", "easy"];
+  const pickFrom = (player, candidates) => {
+    // candidates: [{ q, prefix }] already filtered to unused + undealt.
+    const tiers = queueTiers(player);
     for (const tier of tiers) {
-      const inTier = avail.filter((q) => difficultyOf(q) === tier);
+      const inTier = candidates.filter(({ q }) => difficultyOf(q) === tier);
       if (inTier.length) {
         const pick = inTier[Math.floor(Math.random() * inTier.length)];
-        dealt.add(qKey(pick, prefix));
-        used.add(qKey(pick, prefix));
-        return pick;
+        dealt.add(qKey(pick.q, pick.prefix));
+        used.add(qKey(pick.q, pick.prefix));
+        return pick.q;
       }
     }
-    const pick = avail[Math.floor(Math.random() * avail.length)];
-    dealt.add(qKey(pick, prefix));
-    used.add(qKey(pick, prefix));
-    return pick;
+    return null;
+  };
+  const drawFor = (player, pool, prefix) => {
+    let avail = pool
+      .filter((q) => !isUsedAnywhere(q, used) && !isDealtAnywhere(q, dealt))
+      .map((q) => ({ q, prefix }));
+    let pick = pickFrom(player, avail);
+    if (pick) return pick;
+    // This pool is dry (or holds nothing in the player's tiers): draw from
+    // the rest of the bank instead of resetting used marks and repeating.
+    const bankAvail = allBankQuestions().filter(
+      ({ q }) => !isUsedAnywhere(q, used) && !isDealtAnywhere(q, dealt),
+    );
+    pick = pickFrom(player, bankAvail);
+    if (pick) return pick;
+    // The whole bank is exhausted: only now forget the used marks and
+    // start over, still avoiding questions already dealt in this game.
+    // Listed players still draw their own tiers first (never the opposite
+    // tier unless that is literally all that is left).
+    used.clear();
+    avail = pool.filter((q) => !isDealtAnywhere(q, dealt)).map((q) => ({ q, prefix }));
+    pick = pickFrom(player, avail);
+    if (pick) return pick;
+    const any = avail.length
+      ? avail[Math.floor(Math.random() * avail.length)]
+      : null;
+    if (any) {
+      dealt.add(qKey(any.q, any.prefix));
+      used.add(qKey(any.q, any.prefix));
+      return any.q;
+    }
+    // Nothing left anywhere (should not happen with a 400+ bank): reuse a
+    // dealt question rather than crashing the game.
+    const fallback = pool[Math.floor(Math.random() * pool.length)];
+    return fallback;
   };
 
   const mixedPool = QUESTIONS.filter((q) => q.cat === "trivia" || q.cat === "club" || q.cat === "truefalse");
@@ -232,6 +316,7 @@ const buildQueues = (players, used) => {
     player.queue = [...clubQs, ...mixedQs, ...careerQs];
     player.qIndex = 0;
   }
+  return dealt;
 };
 
 const standingsText = (game) => {
@@ -282,7 +367,43 @@ const nextTurn = (sock, groupJid, game) => {
   endGame(sock, groupJid, game).catch((e) => console.error("[footballQuiz end]", e.message));
 };
 
+// DYNAMIC ESCALATION (Alphabolt, 2026-12-11): a hard-listed player must
+// never cruise past the owner. If a hard-listed player is leading any
+// owner-number player on points, his next question is swapped mid-game
+// for the hardest available question (hard bank first), instead of
+// whatever his pre-built queue had next. The swap is remembered in the
+// game's used/dealt sets so the question is not repeated later.
+const isHardListed = (player) =>
+  playerDifficulty(player.num || (player.jid || "").split("@")[0]) === "hard";
+const isOwnerPlayer = (player) =>
+  playerDifficulty(player.num || (player.jid || "").split("@")[0]) === "easy";
+const drawHardReplacement = (game) => {
+  const used = game.used || new Set();
+  const dealt = game.dealt || new Set();
+  const avail = QUESTIONS.filter(
+    (q) => q.hard && !isUsedAnywhere(q, used) && !isDealtAnywhere(q, dealt),
+  );
+  if (!avail.length) return null;
+  const pick = avail[Math.floor(Math.random() * avail.length)];
+  used.add(qKey(pick, keyFor(pick)));
+  dealt.add(qKey(pick, keyFor(pick)));
+  return pick;
+};
+const maybeEscalate = (game, player) => {
+  if (!isHardListed(player)) return false;
+  const owners = game.players.filter((p) => p !== player && isOwnerPlayer(p));
+  if (!owners.length) return false;
+  if (!owners.some((o) => player.points > o.points)) return false;
+  const current = player.queue[player.qIndex];
+  if (current && difficultyOf(current) === "hard") return false;
+  const replacement = drawHardReplacement(game);
+  if (!replacement) return false;
+  player.queue[player.qIndex] = replacement;
+  return true;
+};
+
 const askQuestion = (sock, groupJid, game, player) => {
+  maybeEscalate(game, player);
   const item = player.queue[player.qIndex];
   game.phase = "playing";
   game.awaiting = true;
@@ -331,7 +452,8 @@ const askQuestion = (sock, groupJid, game, player) => {
 const beginPlay = async (sock, groupJid, game) => {
   // Skip questions this group has already played in earlier games.
   const used = await loadUsed(groupJid);
-  buildQueues(game.players, used);
+  game.used = used;
+  game.dealt = buildQueues(game.players, used);
   await saveUsed(groupJid, used);
   const order = game.players.map((p, i) => `${i + 1}. ${p.name}${p.club ? ` (${CLUBS[p.club].label})` : ""}`).join("\n");
   await send(
@@ -345,6 +467,22 @@ const beginPlay = async (sock, groupJid, game) => {
   setTimeout(() => {
     if (activeGames.get(groupJid) === game) nextTurn(sock, groupJid, game);
   }, NEXT_DELAY_MS);
+};
+
+// Resolve a joining player's real phone number for per-player difficulty.
+// Tries participantAlt first (the phone JID when the participant is a LID),
+// then the socket's LID mapping, then the raw sender JID as a last resort.
+const resolvePlayerNum = async (sock, msg, senderJid) => {
+  const alt = msg.key?.participantAlt;
+  if (alt && isPN(alt)) return alt.split("@")[0];
+  if (isLID(senderJid)) {
+    try {
+      const pn = await getPNFromLID(sock, senderJid);
+      if (pn && isPN(pn)) return pn.split("@")[0];
+    } catch {}
+  }
+  if (alt) return alt.split("@")[0];
+  return senderJid.split("@")[0];
 };
 
 const startQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) => {
@@ -367,7 +505,8 @@ const startQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) => {
     groupJid,
     `⚽ *Football Quiz!*\n` +
       `Who is interested? Type *join* in the next ${JOIN_TIME_MS / 1000} seconds to enter the game.\n` +
-      `${TOTAL_Q} questions each, turn by turn. First to join plays first!`,
+      `${TOTAL_Q} questions each, turn by turn. First to join plays first!\n` +
+      `After joining you must pick your club, or you will be kicked out of the game.`,
   );
 
   game.timer = setTimeout(async () => {
@@ -378,16 +517,35 @@ const startQuiz = async (sock, groupJid, { startedBy, startedByName } = {}) => {
       return;
     }
     game.phase = "clubs";
-    const names = game.players.map((p) => p.name).join(", ");
+    const mentions = game.players.map((p) => p.jid);
     await send(
       sock,
       groupJid,
-      `✅ *Players locked in:* ${names}\n\n` +
+      `✅ *Players locked in:* ${game.players.map((p) => `@${p.jid.split("@")[0]}`).join(", ")}\n\n` +
         `Now, which club do you support? Reply with your club name in the next ${CLUB_TIME_MS / 1000} seconds ` +
-        `(e.g. Arsenal, Chelsea, Man United, Liverpool, Man City, Real Madrid, Barcelona, Spurs, Newcastle).`,
+        `(e.g. Arsenal, Chelsea, Man United, Liverpool, Man City, Real Madrid, Barcelona, Spurs, Newcastle).\n` +
+        `⚠️ You must pick a club, or you will be kicked out of the game.`,
+      mentions,
     );
-    game.timer = setTimeout(() => {
-      if (activeGames.get(groupJid) === game) beginPlay(sock, groupJid, game);
+    game.timer = setTimeout(async () => {
+      if (activeGames.get(groupJid) !== game) return;
+      // Kick out anyone who never picked a club, then play with the rest.
+      const { kept, kicked } = splitClubPickers(game.players);
+      if (kicked.length) {
+        game.players = kept;
+        await send(
+          sock,
+          groupJid,
+          `🚫 *Kicked out for not picking a club:* ${kicked.map((p) => `@${p.jid.split("@")[0]}`).join(", ")}`,
+          kicked.map((p) => p.jid),
+        );
+      }
+      if (!game.players.length) {
+        activeGames.delete(groupJid);
+        await send(sock, groupJid, "😴 Nobody picked a club. Quiz cancelled. Type " + PREFIX + "quiz to try again.");
+        return;
+      }
+      beginPlay(sock, groupJid, game);
     }, CLUB_TIME_MS);
   }, JOIN_TIME_MS);
 
@@ -426,8 +584,17 @@ const handleQuizAnswer = async (sock, msg) => {
     if (game.phase === "joining") {
       if (norm !== "join") return;
       if (game.players.some((p) => p.jid === senderJid)) return;
-      game.players.push({ jid: senderJid, name, club: null, queue: [], qIndex: 0, points: 0, correct: 0, isAdmin: isAdminMsg(msg) });
-      await send(sock, groupJid, `✅ ${name} joined! (${game.players.length} player${game.players.length === 1 ? "" : "s"} in)`);
+      // num: phone number for per-player difficulty. Group messages
+      // usually arrive as <lid>@lid with the phone JID in participantAlt,
+      // but participantAlt is sometimes absent — then the LID digits
+      // themselves would be stored as num, playerDifficulty() would
+      // return "any", and a hard-listed group admin would fall back to
+      // the admin tier and draw EASY questions first (the Dec 2026 bug:
+      // 07058929158 kept getting easy questions). Resolve the LID to the
+      // real phone number through the socket's LID mapping instead.
+      const num = await resolvePlayerNum(sock, msg, senderJid);
+      game.players.push({ jid: senderJid, name, num, club: null, queue: [], qIndex: 0, points: 0, correct: 0, isAdmin: isAdminMsg(msg) });
+      await send(sock, groupJid, `✅ @${senderJid.split("@")[0]} (${name}) joined! (${game.players.length} player${game.players.length === 1 ? "" : "s"} in)`, [senderJid]);
       return;
     }
 
@@ -438,7 +605,7 @@ const handleQuizAnswer = async (sock, msg) => {
       const clubKey = matchClub(text);
       if (!clubKey) return;
       player.club = clubKey;
-      await send(sock, groupJid, `👕 ${name} supports *${CLUBS[clubKey].label}*. Locked in!`);
+      await send(sock, groupJid, `👕 @${senderJid.split("@")[0]} (${name}) supports *${CLUBS[clubKey].label}*. Locked in!`, [senderJid]);
       // Start early once everyone has picked a club
       if (game.players.every((p) => p.club)) {
         if (game.timer) clearTimeout(game.timer);
@@ -495,4 +662,4 @@ const handleQuizAnswer = async (sock, msg) => {
   }
 };
 
-export { startQuiz, stopQuiz, isQuizActive, getQuizStarter, handleQuizAnswer, isCorrectAnswer, normalize };
+export { startQuiz, stopQuiz, isQuizActive, getQuizStarter, handleQuizAnswer, isCorrectAnswer, normalize, queueTiers, buildQueues, difficultyOf, maybeEscalate, resolvePlayerNum, isHardListed, isOwnerPlayer, splitClubPickers };

@@ -35,7 +35,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const VIDEO_TIMEOUT_MS = 90_000;
 const CACHE_TTL_MS = 45_000;
 const WINDOW_BEFORE_MS = 3 * 60_000;
-const WINDOW_AFTER_MS = 60 * 60_000;
+const WINDOW_AFTER_MS = 120 * 60_000; // 2026-12-11: channel posts can arrive late; was 60min
 const WHATSAPP_MAX_BYTES = 15.5 * 1024 * 1024; // stay under the 16MB cap
 const MAX_DOWNLOAD_BYTES = 60 * 1024 * 1024;
 const MAX_CLIP_SECONDS = 180; // longer than this is a compilation, not a goal
@@ -274,6 +274,15 @@ const parseChannelHtml = (html, channel) => {
     const text = textMatch ? stripTags(textMatch[1]) : "";
     const videoMatch = block.match(/<video[^>]+src="([^"]+)"/);
     const videoUrl = videoMatch ? decodeEntities(videoMatch[1]) : "";
+    // Post photo, same extraction as footballNews: Telegram renders it as
+    // a background-image on the message block. Emoji images are not photos.
+    // (2026-12-11: unitedNews never carried pictures because this parser
+    // returned text + video only.) Video posts may also carry a poster
+    // image here; callers keep video priority over image.
+    const imageUrl =
+      [...block.matchAll(/background-image:url\('([^']+)'\)/g)]
+        .map((m) => decodeEntities(m[1]))
+        .find((u) => !u.includes("telegram.org/img/emoji")) || "";
     const durMatch = block.match(/tgme_widget_message_video_duration[^>]*>([^<]+)</);
     let durationSec = 0;
     if (durMatch) {
@@ -289,6 +298,7 @@ const parseChannelHtml = (html, channel) => {
       timeMs,
       text,
       videoUrl,
+      imageUrl,
       durationSec,
     });
   }
@@ -470,12 +480,22 @@ const cache = new Map(); // channel -> { at, posts }
 
 const fetchChannelPage = async (channel, beforeId = "") => {
   let lastErr = null;
-  // One retry: the first fetch at bot startup can time out under load
-  // (seen 2026-12-04), while the same fetch succeeds seconds later.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // 2026-12-11 reliability fix: was 2 Bun-fetch attempts only, no curl
+  // fallback. Now 3 attempts (curl, Bun fetch, curl), 2s/5s apart:
+  // curl through the egress proxy answers on hosts where Bun fetch
+  // hangs, and vice versa. Single goal channel only, unchanged.
+  const qs = beforeId ? `?before=${encodeURIComponent(beforeId)}` : "";
+  const url = `https://t.me/s/${encodeURIComponent(channel)}${qs}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const qs = beforeId ? `?before=${encodeURIComponent(beforeId)}` : "";
-      const res = await fetch(`https://t.me/s/${encodeURIComponent(channel)}${qs}`, {
+      if (attempt !== 1) {
+        const proc = Bun.spawn(["curl", "-s", "-L", "--max-time", "20", "-A", BROWSER_HEADERS["User-Agent"], url], { stdout: "pipe", stderr: "pipe" });
+        const text = await new Response(proc.stdout).text();
+        const code = await proc.exited;
+        if (code !== 0 || !text) throw new Error(`Telegram preview ${channel} curl exit ${code}`);
+        return parseChannelHtml(text, channel);
+      }
+      const res = await fetch(url, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         headers: { ...BROWSER_HEADERS, Accept: "text/html,application/xhtml+xml" },
       });
@@ -483,7 +503,7 @@ const fetchChannelPage = async (channel, beforeId = "") => {
       return parseChannelHtml(await res.text(), channel);
     } catch (err) {
       lastErr = err;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 2_000));
+      if (attempt < 2) await new Promise((r) => setTimeout(r, attempt === 0 ? 2_000 : 5_000));
     }
   }
   throw lastErr;
@@ -561,12 +581,12 @@ const hasUsedCaption = async (post) => {
 // seen, making it permanently unmatchable for the hunt that was waiting
 // on it. Fresh posts can only ever match a hunt whose goal is within the
 // window anyway, so leaving them matchable cannot flood groups.
-const BASELINE_AGE_MS = 70 * 60_000;
+const BASELINE_AGE_MS = 120 * 60_000; // keep in step with the hunt window
 const baselineTelegramGoals = async () => {
   if (!enabled()) return;
   for (const channel of channels()) {
     try {
-      const posts = await fetchChannelPosts(channel, { fresh: true });
+      const posts = await fetchChannelPosts(channel, { fresh: true, pages: 3 });
       let marked = 0;
       for (const post of posts) {
         if (!post.timeMs || Date.now() - post.timeMs > BASELINE_AGE_MS) {
@@ -664,20 +684,43 @@ const workDir = () => {
 };
 
 const downloadVideo = async (post) => {
+  // 2026-12-11 reliability fix: was a single Bun fetch with no retry,
+  // so one failed download lost the goal video for that try. Now 3
+  // attempts (Bun fetch, curl, Bun fetch), 2s/5s apart; curl writes
+  // straight to the file so a large video never sits in memory twice.
   const safe = post.key.replace(/[^a-zA-Z0-9_-]/g, "_");
   const dest = path.join(workDir(), `tg_${safe}.mp4`);
-  const res = await fetch(post.videoUrl, {
-    signal: AbortSignal.timeout(VIDEO_TIMEOUT_MS),
-    headers: { ...BROWSER_HEADERS, Accept: "video/mp4,*/*" },
-  });
-  if (!res.ok) throw new Error(`Telegram video HTTP ${res.status}`);
-  const len = parseInt(res.headers.get("content-length") || "0", 10);
-  if (len > MAX_DOWNLOAD_BYTES) throw new Error(`Telegram video too large: ${len} bytes`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error(`Telegram video too large: ${buf.length} bytes`);
-  if (buf.length < 10_000) throw new Error(`Telegram video suspiciously small: ${buf.length} bytes`);
-  fs.writeFileSync(dest, buf);
-  return dest;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt === 1) {
+        const proc = Bun.spawn(["curl", "-s", "-L", "--max-time", "90", "-A", BROWSER_HEADERS["User-Agent"], "-o", dest, post.videoUrl], { stdout: "pipe", stderr: "pipe" });
+        await new Response(proc.stdout).text();
+        const code = await proc.exited;
+        if (code !== 0) throw new Error(`Telegram video curl exit ${code}`);
+      } else {
+        const res = await fetch(post.videoUrl, {
+          signal: AbortSignal.timeout(VIDEO_TIMEOUT_MS),
+          headers: { ...BROWSER_HEADERS, Accept: "video/mp4,*/*" },
+        });
+        if (!res.ok) throw new Error(`Telegram video HTTP ${res.status}`);
+        const len = parseInt(res.headers.get("content-length") || "0", 10);
+        if (len > MAX_DOWNLOAD_BYTES) throw new Error(`Telegram video too large: ${len} bytes`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error(`Telegram video too large: ${buf.length} bytes`);
+        fs.writeFileSync(dest, buf);
+      }
+      const size = fs.statSync(dest).size;
+      if (size > MAX_DOWNLOAD_BYTES) throw new Error(`Telegram video too large: ${size} bytes`);
+      if (size < 10_000) throw new Error(`Telegram video suspiciously small: ${size} bytes`);
+      return dest;
+    } catch (err) {
+      lastErr = err;
+      try { fs.unlinkSync(dest); } catch {}
+      if (attempt < 2) await new Promise((r) => setTimeout(r, attempt === 0 ? 2_000 : 5_000));
+    }
+  }
+  throw lastErr;
 };
 
 const compressVideo = async (inputPath) => {
@@ -741,4 +784,7 @@ export {
   channels,
   dryRun,
   enabled,
+  // exported for tests
+  WINDOW_AFTER_MS,
+  BASELINE_AGE_MS,
 };

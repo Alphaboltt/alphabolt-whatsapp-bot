@@ -240,6 +240,7 @@ const invoke = async (
     evv = "",
     isGroup = true,
     isOwner = false,
+    isStrictOwner = false,
     isGroupAdmin = false,
     senderJid = "111@s.whatsapp.net",
     from = "120363999999@g.us",
@@ -260,6 +261,7 @@ const invoke = async (
     updateId: "111",
     isGroup,
     isOwner,
+    isStrictOwner,
     isGroupAdmin,
     isBotAdmin: true,
     groupAdmins: [],
@@ -1521,6 +1523,7 @@ describe("hangman", () => {
     const chatId = "120363444444@g.us";
     // startGame/stopGame send through sock.sendMessage (like ticTacToe),
     // not through sendMessageWTyping, so record those calls here.
+    // Games are owner-only to start (2026-12-11), so invoke as the owner.
     const sockSent = [];
     const sock = {
       sendMessage: async (jid, m) => {
@@ -1528,7 +1531,7 @@ describe("hangman", () => {
         return {};
       },
     };
-    await invoke(hangmanCmd().handler, { args: [], from: chatId, sock });
+    await invoke(hangmanCmd().handler, { args: [], from: chatId, sock, isStrictOwner: true });
     expect(sockSent[0]).toContain("Hangman started!");
     const again = await invoke(hangmanCmd().handler, { args: [], from: chatId, sock });
     expect(textOf(again)).toContain("already running");

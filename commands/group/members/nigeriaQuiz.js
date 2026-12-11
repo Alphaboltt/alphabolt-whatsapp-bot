@@ -5,6 +5,7 @@ import {
   getNigeriaQuizStarter,
 } from "../../../features/nigeriaQuiz.js";
 import { getNigeriaQuizTop } from "../../../db/nigeriaQuizScores.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isGroupAdmin, isOwner, prefix, updateName } = msgInfoObj;
@@ -56,6 +57,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return;
   }
 
+  // Start a game — owner only (2026-12-11)
+  if (denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
+  }
   if (isNigeriaQuizActive(from)) {
     return sendMessageWTyping(from, { text: `🇳🇬 A Nigeria quiz is already running! Join in or use ${prefix}naijaquiz stop to end it.` }, { quoted: msg });
   }

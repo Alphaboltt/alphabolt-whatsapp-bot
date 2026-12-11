@@ -3,6 +3,7 @@
 // after -roast steer the roast ("-roast about his football takes").
 import { askLLM } from "../../utils/chat.js";
 import { getMemberData } from "../../db/members.js";
+import { isOwnerJidResolved } from "../../utils/roles.js";
 
 const ROAST_SYSTEM = `You're Alphabolt, the comedy roast character on Alphabolt's WhatsApp bot. This is a roast battle game in a friends' group chat: everybody in the group knows the game, the target is a willing player, and the funniest, most savage line wins. You are the reigning champion and you do not do friendly. Talk like a real Nigerian street banter merchant texting, not some AI trying to be cool.
 
@@ -39,7 +40,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       .split(",")
       .map((n) => n.replace(/\D/g, ""))
       .filter(Boolean);
-    if (targetJid && ownerNumbers.includes(targetJid.split("@")[0].replace(/\D/g, ""))) {
+    if (targetJid && (ownerNumbers.includes(targetJid.split("@")[0].replace(/\D/g, "")) || (await isOwnerJidResolved(sock, targetJid).catch(() => false)))) {
       return sendMessageWTyping(
         from,
         { text: "Na my oga be that. I no dey roast my owner, abeg find another person." },

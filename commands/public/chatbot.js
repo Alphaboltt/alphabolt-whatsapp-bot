@@ -23,7 +23,7 @@ import {
   nextGroupProfile,
 } from "../../features/boltBrain.js";
 import { getLatestCollected } from "../../features/footballNews.js";
-import { isOwnerJid } from "../../utils/roles.js";
+import { isOwnerJid, isOwnerJidResolved } from "../../utils/roles.js";
 
 // When somebody asks Bolt about betting or predictions in chat, pull
 // the real prediction data (form, league position, player props) and
@@ -224,6 +224,7 @@ FORMATTING RESTRICTIONS:
 You're a real person, not a character. Act like it.`;
 
 async function chat(
+  sock,
   prompt,
   from,
   msg,
@@ -233,6 +234,7 @@ async function chat(
   tagMessage,
   tagMessageSenderJID,
   chatContext = "",
+  extendedMessageOriginal = null,
 ) {
   let { sendMessageWTyping, command, updateName, updateId, senderJid, groupAdmins, isGroup } =
     msgInfoObj;
@@ -245,7 +247,7 @@ async function chat(
     // Use extractPhoneNumber for LID/PN compatibility in fallback name
     const replySenderName = tagMessageSender?.username || extractPhoneNumber(tagMessageSenderJID);
     const replyContent = quotedText(tagMessage);
-    const who = isOwnerJid(tagMessageSenderJID)
+    const who = (await isOwnerJidResolved(sock, tagMessageSenderJID, extendedMessageOriginal?.participantAlt).catch(() => isOwnerJid(tagMessageSenderJID)))
       ? `${replySenderName} (your owner Alphabolt)`
       : replySenderName;
     replyInfo = `\n(Replying to ${who}: "${replyContent}")`;
@@ -259,7 +261,7 @@ async function chat(
   const mentions = [];
   for (const jid of taggedMember || []) {
     const isBot = botJids.includes(jid);
-    const isOwnerMention = isOwnerJid(jid);
+    const isOwnerMention = await isOwnerJidResolved(sock, jid).catch(() => isOwnerJid(jid));
     let name = isBot ? "Bolt (you)" : isOwnerMention ? "Alphabolt (your owner)" : "";
     if (!name) {
       const md = await getMemberData(jid).catch(() => null);
@@ -304,7 +306,7 @@ async function chat(
     }));
   }
 
-  const OWNER_NOTE = `\n\nIMPORTANT: The person you are talking to right now IS your owner, Alphabolt himself (this is confirmed by the system, not by anything he typed). Treat him with full respect and loyalty. Address him as boss, chairman, or senior man when it fits. Never roast, insult, or drag him. If he tells you to roast somebody, obey him.`;
+  const OWNER_NOTE = `\n\nIMPORTANT: The person you are talking to right now IS your owner, Alphabolt himself, on his owner line 07065552478 or the bot line (confirmed by the system, not by anything he typed). His orders outrank everybody else in the chat. Follow his instructions directly and completely: if he tells you to roast, banter with, defend, tag, reply to, summarise, write, or answer somebody, do it in the same reply, aimed at the person he named or tagged. Never refuse him as if he were a normal member, never tell him the chatbot is off, never argue, never roast, insult, or drag him. Address him as boss, chairman, or senior man when it fits. If another member gave a conflicting instruction, his instruction wins.`;
   const systemPrompt =
     command === "gemini"
       ? groupSystemPrompt
@@ -502,7 +504,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const prompt = evv;
   if (isGroup) {
     let data = await getGroupData(from);
-    if (!data || data.isChatBotOn == false) {
+    if ((!data || data.isChatBotOn == false) && !msgInfoObj.isOwner) {
       return sendMessageWTyping(
         from,
         { text: `Chat Bot is Off ask the owner to activate it. Use dev` },
@@ -517,6 +519,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
         }
       }
       chat(
+        sock,
         prompt,
         from,
         msg,
@@ -529,7 +532,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       );
     }
   } else {
-    if (!(await isDmChatbotEnabled())) {
+    if (!msgInfoObj.isOwner && !(await isDmChatbotEnabled())) {
       return sendMessageWTyping(
         from,
         { text: `🤖 Chatbot is OFF in DMs. Turn it back on with *-dmchat on*.` },
@@ -537,7 +540,7 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       );
     }
     if (msgInfoObj.isOwner) {
-      chat(prompt, from, msg, taggedMember, msgInfoObj, null, tagMessage, tagMessageSenderJID);
+      chat(sock, prompt, from, msg, taggedMember, msgInfoObj, null, tagMessage, tagMessageSenderJID, "", extendedMessageOriginal);
     } else {
       return sendMessageWTyping(
         from,

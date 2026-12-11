@@ -10,7 +10,7 @@
 
 ![What the bot does in your group](assets/showcase.svg)
 
-161 command files, 291 command names including aliases. Send `-help` to the bot for the full list. The test suite checks these counts, so this number stays honest.
+163 command files, 297 command names including aliases. Send `-help` to the bot for the full list. The test suite checks these counts, so this number stays honest.
 
 **Deploy your own copy in minutes** (details and every host in [DEPLOYMENT.md](DEPLOYMENT.md)):
 

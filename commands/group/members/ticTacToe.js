@@ -1,7 +1,8 @@
 // -ttt (Queen-Riam merge, Phase 1, 2026-12-07).
 // Tic-tac-toe, 2 players in the group. First player types -ttt to open a
 // game, someone else types -ttt to join, then both type 1-9 to play.
-import { startOrJoin, stopGame } from "../../../features/ticTacToe.js";
+import { startOrJoin, stopGame, isActive } from "../../../features/ticTacToe.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isOwner, isGroupAdmin } = msgInfoObj;
@@ -13,6 +14,11 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
   const sub = (args[0] || "").toLowerCase();
   if (sub === "stop" || sub === "end") {
     return stopGame(sock, from, senderJid, isOwner, isGroupAdmin);
+  }
+  // Opening a game is owner only (2026-12-11); joining a waiting game is
+  // open to anyone, so only gate when no game is active.
+  if (!isActive(from) && denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
   }
   return startOrJoin(sock, from, senderJid, msgInfoObj.updateName);
 };

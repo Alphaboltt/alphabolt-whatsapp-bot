@@ -52,12 +52,6 @@ services:
         sync: false
       - key: GOOGLE_ALLOWED_EMAILS
         sync: false
-      - key: REMOVE_BG_KEY
-        sync: false
-      - key: GENIUS_ACCESS_SECRET
-        sync: false
-      - key: TWITTER_BEARER_TOKEN
-        sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_CHAT_ID

@@ -6,6 +6,7 @@
 //   -gq <letter|answer> — answer the current question
 //   -gquiz stop       — quit the current game
 import { CATEGORY_NAMES, TOTAL_QUESTIONS, startQuiz, answerQuiz, endQuiz } from "../../../features/generalQuiz.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, command, senderJid, prefix } = msgInfoObj;
@@ -32,6 +33,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return send(text);
   }
 
+  // Start a game — owner only (2026-12-11). Answering (-gq) is unaffected.
+  if (denyGameStart(msgInfoObj)) {
+    return send(GAME_START_REFUSAL);
+  }
   return startQuiz(send, from, senderJid, sub);
 };
 

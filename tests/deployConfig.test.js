@@ -30,7 +30,7 @@ const exists = (rel) => existsSync(path.join(ROOT, rel));
 const parseJSON = (rel) => JSON.parse(read(rel));
 const parseYAML = (rel) => Bun.YAML.parse(read(rel));
 
-const REPO = "WealthFinanceT/alphabolt-whatsapp-bot";
+const REPO = "Alphaboltt/alphabolt-whatsapp-bot";
 
 // Every file a deployer could copy a secret into by mistake. Configs get
 // the strict secret scan; docs get the connection-string scan only, because

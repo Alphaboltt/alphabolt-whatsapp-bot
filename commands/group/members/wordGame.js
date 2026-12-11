@@ -1,5 +1,6 @@
 import { startWordGame, stopWordGame, isWordGameActive, getWordGameStarter } from "../../../features/wordGame.js";
 import { getWordGameTop } from "../../../db/wordGameScores.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isGroupAdmin, isOwner, prefix, updateName } = msgInfoObj;
@@ -55,7 +56,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return;
   }
 
-  // Start a game
+  // Start a game — owner only (2026-12-11)
+  if (denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
+  }
   if (isWordGameActive(from)) {
     return sendMessageWTyping(from, { text: `🔤 A word game is already running! Type *join* if entries are still open, or use ${prefix}wordgame stop to end it.` }, { quoted: msg });
   }

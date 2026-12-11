@@ -24,17 +24,11 @@ const JOIN_TIME_MS = 90_000;
 const JOIN_REMIND_MS = 10_000;
 const TURN_TOTAL_Q = 50;
 const TURN_MIN_PLAYERS = 2;
-// Per-player difficulty (Alphabolt, 2026-12-06): these numbers always get
-// simple questions / hard questions in turn mode. Matched on the last 10
-// digits of the player's number.
-const EASY_NUMBERS = ["7065552478"];
-const HARD_NUMBERS = ["7060454849"];
-const playerDifficulty = (num) => {
-  const digits = (num || "").replace(/\D/g, "");
-  if (EASY_NUMBERS.some((n) => digits.endsWith(n))) return "easy";
-  if (HARD_NUMBERS.some((n) => digits.endsWith(n))) return "hard";
-  return "any";
-};
+import { playerDifficulty } from "../utils/playerDifficulty.js";
+
+// Per-player difficulty (Alphabolt, 2026-12-06, lists 2026-12-11): see
+// utils/playerDifficulty.js — owners get simple questions, 7058929158
+// and 7060454849 get hard questions, in turn mode.
 
 const ROUNDS = [
   { cat: "political", label: "🏛️ Political", count: 10 },

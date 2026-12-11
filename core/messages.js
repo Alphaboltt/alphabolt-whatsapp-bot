@@ -13,7 +13,7 @@ import { readFileEfficiently } from "../utils/file.js";
 import { getGroupMeta, setGroupMeta, delGroupMeta, checkRateLimit } from "../cache/redisCache.js";
 
 const envPrefix = process.env.PREFIX || "-";
-import { isModeratorJid, isSudoJid } from "../utils/roles.js"; // moderators come from MODERATORS only (see utils/roles.js)
+import { isModeratorJid, isSudoJid, isOwnerJidResolved } from "../utils/roles.js"; // moderators come from MODERATORS only (see utils/roles.js)
 import { getBotPrefix, getBotMode, isAllowedInMode } from "../utils/botSettings.js";
 import getGroupAdmins from "../utils/groupAdmins.js";
 import { extractPhoneNumber, getPNFromLID, isLID } from "../utils/lid.js";
@@ -286,7 +286,8 @@ const getCommand = async (sock, msg, cache) => {
     // Self-bot mode: bot-sent messages are already filtered by wasSentByBot above,
     // so any remaining fromMe message was sent by the owner from their phone.
     const isOwner =
-      myNumber.includes(senderJid) || myNumber.includes(senderJidAlt) || msg.key.fromMe === true;
+      msg.key.fromMe === true ||
+      (await isOwnerJidResolved(sock, senderJid, senderJidAlt).catch(() => false));
     // Stage 5 sudo: trusted helpers pass the owner gate, the same as the
     // owner. Sudo grants no group-admin rights. Fail-open to false.
     const isSudo = await isSudoJid(senderJid, senderJidAlt).catch(() => false);
@@ -422,7 +423,7 @@ const getCommand = async (sock, msg, cache) => {
           ((sCtx.mentionedJid || []).some((j) => stickerBotJids.includes(j)) ||
             (sCtx.participant && stickerBotJids.includes(sCtx.participant))));
       const stickerChatOn = isGroup
-        ? stickerTagged && Boolean((await getGroupData(from).catch(() => null))?.isChatBotOn)
+        ? stickerTagged && (isOwner || Boolean((await getGroupData(from).catch(() => null))?.isChatBotOn))
         : isOwner && (await isDmChatbotEnabled().catch(() => false));
       if (stickerChatOn) {
         const now = Date.now();
@@ -449,7 +450,7 @@ const getCommand = async (sock, msg, cache) => {
         (pCtx &&
           ((pCtx.mentionedJid || []).some((j) => pBotJids.includes(j)) ||
             (pCtx.participant && pBotJids.includes(pCtx.participant))));
-      if (photoTagged && (await getGroupData(from).catch(() => null))?.isChatBotOn) {
+      if (photoTagged && (isOwner || (await getGroupData(from).catch(() => null))?.isChatBotOn)) {
         const now = Date.now();
         if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
           chatCooldowns.set(from, now);
@@ -472,7 +473,7 @@ const getCommand = async (sock, msg, cache) => {
         !isGroup ||
         (vCtx?.participant && vBotJids.includes(vCtx.participant));
       const voiceChatOn = isGroup
-        ? voiceTagged && (await getGroupData(from).catch(() => null))?.isChatBotOn
+        ? voiceTagged && (isOwner || (await getGroupData(from).catch(() => null))?.isChatBotOn)
         : isOwner && (await isDmChatbotEnabled().catch(() => false));
       if (voiceChatOn) {
         const now = Date.now();
@@ -591,7 +592,7 @@ const getCommand = async (sock, msg, cache) => {
       }
     }
     //-------------------------------------------------------------------------------------------------------------//
-    if (senderData?.isBlock) return;
+    if (senderData?.isBlock && !isOwner) return;
     // Group protection (Queen-Riam merge, Phase 1): anti-link, anti-badword,
     // anti-spam, anti-media, anti-virus, anti-bot. Runs on group messages
     // only, never on commands, and never on admins / owner / moderators.
@@ -700,9 +701,9 @@ const getCommand = async (sock, msg, cache) => {
       !isCmd &&
       /[\p{L}\p{N}]/u.test(body); // skip emoji/punctuation-only messages
     const dmChatOn = !isGroup && isOwner ? await isDmChatbotEnabled() : false;
-    if (isChatText && ((isGroup && isChatBotOn && taggedForBot) || dmChatOn)) {
+    if (isChatText && ((isGroup && (isChatBotOn || isOwner) && taggedForBot) || dmChatOn)) {
       const now = Date.now();
-      if (now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
+      if (isOwner || now - (chatCooldowns.get(from) || 0) >= CHAT_COOLDOWN_MS) {
         chatCooldowns.set(from, now);
         // "bolt hello" still works; drop the trigger word from the prompt.
         const chatText = body.replace(/^bolt\b[ ,:]*/i, "").trim() || body;
@@ -753,6 +754,7 @@ const getCommand = async (sock, msg, cache) => {
       command,
       isGroup,
       senderJid,
+      senderJidAlt,
       lang: resolvedLang,
       groupMetadata,
       groupAdmins,
@@ -763,6 +765,9 @@ const getCommand = async (sock, msg, cache) => {
       updateName,
       updateId,
       isOwner: isOwnerOrSudo,
+      // Strict owner (owner numbers in MY_NUMBER only, no sudo): used by
+      // the game-start gate (utils/gameGate.js) — only Alphabolt starts games.
+      isStrictOwner: isOwner,
       isSudo,
       startTime,
       extendedMessageOriginal,
@@ -783,7 +788,7 @@ const getCommand = async (sock, msg, cache) => {
     );
     if (command != "") {
       const globallyDisabled = await getDisabledGlobally();
-      if (globallyDisabled.includes(command)) {
+      if (!isOwner && globallyDisabled.includes(command)) {
         return sendMessageWTyping(
           from,
           { text: `🚫 ${t("common.globallyDisabled", resolvedLang)}` },
@@ -794,6 +799,7 @@ const getCommand = async (sock, msg, cache) => {
     if (isGroup) {
       let resBotOn = groupData ? await groupData.isBotOn : false;
       if (
+        !isOwner &&
         isKnown &&
         resBotOn == false &&
         !(command.startsWith("group") || command.startsWith("dev") || command === "toggle")
@@ -804,7 +810,7 @@ const getCommand = async (sock, msg, cache) => {
       }
       let blockCommandsInDB = groupData?.cmdBlocked ?? [];
       if (command != "") {
-        if (blockCommandsInDB.includes(command)) {
+        if (!isOwner && blockCommandsInDB.includes(command)) {
           return sendMessageWTyping(
             from,
             { text: t("common.commandBlocked", resolvedLang) },

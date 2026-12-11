@@ -16,6 +16,7 @@ const createGroupData = async (groupJid, groupMetadata) => {
         isRankNotifOn: false,
         isLiveScoreOn: false,
         isNewsOn: false,
+        isUnitedNewsOn: false,
         // Group protection (Queen-Riam merge, Phase 1, 2026-12-07). All off by default.
         antiLink: { enabled: false, action: "delete" },
         antiBadword: { enabled: false, action: "delete" },

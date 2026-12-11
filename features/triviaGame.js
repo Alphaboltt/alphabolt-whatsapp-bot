@@ -6,6 +6,7 @@
 // handleTriviaAnswer in core/events.js — the same pattern as the football
 // and Nigeria quizzes.
 import { wasSentByBot } from "../core/socket.js";
+import { playerDifficulty } from "../utils/playerDifficulty.js";
 
 const PREFIX = process.env.PREFIX || "-";
 const ANSWER_TIME_MS = 30_000;
@@ -46,13 +47,20 @@ const send = (sock, chatId, text) =>
 
 const isActive = (chatId) => activeGames.has(chatId);
 
-const startTrivia = async (sock, chatId) => {
+// Per-player difficulty (Alphabolt, 2026-12-11): the starter's number
+// decides the OpenTDB difficulty — owners get easy, 7058929158 (and
+// 7060454849) get hard, everyone else gets a random difficulty. The
+// question itself is shared (first correct answer in the group wins),
+// so this only sets the difficulty of the question the starter asked for.
+const startTrivia = async (sock, chatId, starterNum) => {
   if (activeGames.has(chatId)) {
     return send(sock, chatId, "⚠️ A trivia question is already running here. Answer it first!");
   }
+  const diff = playerDifficulty(starterNum);
+  const diffParam = diff === "easy" ? "&difficulty=easy" : diff === "hard" ? "&difficulty=hard" : "";
   let q;
   try {
-    const res = await fetch("https://opentdb.com/api.php?amount=1&type=multiple", {
+    const res = await fetch(`https://opentdb.com/api.php?amount=1&type=multiple${diffParam}`, {
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new Error(`OpenTDB HTTP ${res.status}`);

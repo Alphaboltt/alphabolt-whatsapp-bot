@@ -1,4 +1,5 @@
 import { startMostLikely, stopMostLikely, isMostLikelyActive, getMostLikelyStarter } from "../../../features/mostLikely.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, isGroup, senderJid, isGroupAdmin, isOwner, prefix } = msgInfoObj;
@@ -32,6 +33,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
     return;
   }
 
+  // Start a round — owner only (2026-12-11)
+  if (denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
+  }
   if (isMostLikelyActive(from)) {
     return sendMessageWTyping(from, { text: `🎲 A Most Likely To round is already running! Tag your pick, or use ${prefix}mostlikely stop to close it.` }, { quoted: msg });
   }

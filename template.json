@@ -15,7 +15,7 @@
       },
       "source": {
         "branch": "main",
-        "repo": "WealthFinanceT/alphabolt-whatsapp-bot",
+        "repo": "Alphaboltt/alphabolt-whatsapp-bot",
         "type": "github"
       },
       "variables": {
@@ -34,10 +34,6 @@
         "CONTACT_TAG": {
           "default": "SPM",
           "description": "Tag appended to auto-saved contact names, e.g. SPM saves 'Name (SPM)'.",
-          "required": false
-        },
-        "GENIUS_ACCESS_SECRET": {
-          "description": "Genius token for the lyric command.",
           "required": false
         },
         "GOOGLE_ALLOWED_EMAILS": {
@@ -93,10 +89,6 @@
           "description": "Command prefix, e.g. - or ! or .",
           "required": true
         },
-        "REMOVE_BG_KEY": {
-          "description": "remove.bg API key for the removebg command.",
-          "required": false
-        },
         "REDIS_URL": {
           "description": "Redis URL for the group metadata cache (e.g. Upstash rediss://...). Optional; the bot uses in-memory caches without it.",
           "required": false
@@ -116,10 +108,6 @@
         },
         "TELEGRAM_CHAT_ID": {
           "description": "Telegram chat ID for notifications (optional).",
-          "required": false
-        },
-        "TWITTER_BEARER_TOKEN": {
-          "description": "X/Twitter bearer token for the twitter command.",
           "required": false
         }
       }

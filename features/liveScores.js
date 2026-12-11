@@ -6,7 +6,8 @@
 //
 // Data: Flashscore's public feed ALONE drives the live notifications
 // (Alphabolt, 2026-12-08: "using flashscore alone as source to drop goal
-// yellow cards red card ht and ft notification"). Goals/cards/scorers come
+// yellow cards red card ht and ft notification"). Yellow cards were
+// scrapped 2026-12-11 (owner: red cards only); goals/cards/scorers come
 // from the incident feed (df_sui), HT from the main feed's break marker,
 // FT from the finished state. ESPN is no longer consulted for notifications
 // at all: no enrichment, no lag guard, no fallback. If Flashscore's feed
@@ -34,6 +35,7 @@ import {
   captionKeyOf,
   hasUsedCaption,
 } from "./telegramGoals.js";
+import { claimGoalVideoDelivery, completeGoalVideoDelivery, releaseGoalVideoDelivery } from "./goalVideoDelivery.js";
 
 const LEAGUES = [
   { code: "eng.1", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", keys: ["epl", "premier", "premierleague", "england", "eng", "pl"] },
@@ -138,20 +140,6 @@ const parseMatch = (e, league) => {
       player: d.athletesInvolved?.[0]?.displayName || "",
       minute: d.clock?.displayValue || "",
     }));
-  // Yellow cards (verified 2026-12-04: yellowCard=true, type "Yellow
-  // Card"). A second yellow arrives as a red only, never both.
-  const yellows = details
-    .filter(
-      (d) =>
-        !d.redCard &&
-        !/second yellow/i.test(d.type?.text || "") &&
-        (d.yellowCard || /yellow card/i.test(d.type?.text || "")),
-    )
-    .map((d) => ({
-      teamId: sideOf(d.team?.id),
-      player: d.athletesInvolved?.[0]?.displayName || "",
-      minute: d.clock?.displayValue || "",
-    }));
   // Missed/saved penalties: penaltyKick with no score. ESPN's scoreboard
   // details often omit these (verified 2026-12-04: Malen 53' missing),
   // so Flashscore incidents are the main source; this catches the rest.
@@ -183,7 +171,6 @@ const parseMatch = (e, league) => {
     kickoffTs: date ? Math.floor(new Date(date).getTime() / 1000) : 0,
     goals,
     reds,
-    yellows,
     missedPens,
   };
 };
@@ -215,14 +202,37 @@ const parseFsRecords = (text) =>
   });
 
 const fetchFlashscore = async () => {
-  const res = await fetch(`https://www.flashscore.com/x/feed/f_1_0_3_en_1?_=${Date.now()}`, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: FS_HEADERS,
-  });
-  if (!res.ok) throw new Error(`Flashscore HTTP ${res.status}`);
-  const text = await res.text();
-  if (!text.includes("ZA÷")) throw new Error("Flashscore feed empty/unexpected");
-
+  // 2026-12-11 reliability fix: was a single Bun fetch; one failure
+  // skipped the whole poll by design. Now 3 attempts (fetch, curl,
+  // fetch), 1s/3s apart. Flashscore ALONE still drives notifications:
+  // curl is only another way to reach the same feed, never ESPN.
+  const url = `https://www.flashscore.com/x/feed/f_1_0_3_en_1?_=${Date.now()}`;
+  let lastErr = null;
+  let text = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt === 1) {
+        const proc = Bun.spawn(["curl", "-s", "-L", "--max-time", "15", "-A", BROWSER_HEADERS["User-Agent"], "-H", "x-fsign: SW9D1eZo", "-H", "Referer: https://www.flashscore.com/", "-H", "Cache-Control: no-cache", url], { stdout: "pipe", stderr: "pipe" });
+        text = await new Response(proc.stdout).text();
+        const code = await proc.exited;
+        if (code !== 0 || !text) throw new Error(`Flashscore curl exit ${code}`);
+      } else {
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          headers: FS_HEADERS,
+        });
+        if (!res.ok) throw new Error(`Flashscore HTTP ${res.status}`);
+        text = await res.text();
+      }
+      if (!text.includes("ZA÷")) throw new Error("Flashscore feed empty/unexpected");
+      break;
+    } catch (err) {
+      lastErr = err;
+      text = "";
+      if (attempt < 2) await new Promise((r) => setTimeout(r, attempt === 0 ? 1_000 : 3_000));
+    }
+  }
+  if (!text) throw lastErr;
   const matches = [];
   let league = null;
   for (const f of parseFsRecords(text)) {
@@ -264,7 +274,6 @@ const fetchFlashscore = async () => {
       kickoffTs,
       goals: [],
       reds: [],
-      yellows: [],
       missedPens: [],
       fromFlashscore: true,
     });
@@ -275,14 +284,15 @@ const fetchFlashscore = async () => {
 // Scorer / card names for a Flashscore match, from its incident feed.
 // Verified live 2026-12-04 (Toulouse-PSG, Bayern-Paderborn,
 // Bologna-Roma, Alaves-Espanyol): IE 3 Goal, IE 4 Own goal, IE 10
-// Penalty (scored), IE 11 Penalty missed, IE 1 Yellow Card, IE 2 Red
-// Card. IF = player, IB = minute, IA = side (1 home, 2 away),
-// INX/IOX = score after the goal. A second yellow arrives as a single
-// IE 2 red (Mayulu 56' yellow, 64' red), never as yellow + red.
+// Penalty (scored), IE 11 Penalty missed, IE 2 Red Card. IF = player,
+// IB = minute, IA = side (1 home, 2 away), INX/IOX = score after the
+// goal. A second yellow arrives as a single IE 2 red (Mayulu 56'
+// yellow, 64' red), never as yellow + red. Yellow cards (IE 1) are
+// deliberately NOT parsed any more (owner instruction 2026-12-11:
+// scrap yellow card notifications, red cards only).
 const parseIncidents = (text) => {
   const goals = [];
   const reds = [];
-  const yellows = [];
   const missedPens = [];
   let hasSecondHalf = false;
   // First occurrence wins per record: a goal record carries its assist
@@ -333,20 +343,40 @@ const parseIncidents = (text) => {
       });
     } else if (f.IE === "2" || /red card|second yellow/i.test(label)) {
       reds.push({ teamId: side, player: f.IF || "", minute: f.IB || "" });
-    } else if (f.IE === "1" || /yellow card/i.test(label)) {
-      yellows.push({ teamId: side, player: f.IF || "", minute: f.IB || "" });
     }
+    // IE 1 yellow cards are ignored on purpose (owner 2026-12-11):
+    // no yellow notifications, red cards only.
   }
-  return { goals, reds, yellows, missedPens, hasSecondHalf };
+  return { goals, reds, missedPens, hasSecondHalf };
 };
 
 const fetchIncidents = async (fsId) => {
-  const res = await fetch(`https://www.flashscore.com/x/feed/df_sui_1_${fsId}?_=${Date.now()}`, {
-    signal: AbortSignal.timeout(10_000),
-    headers: FS_HEADERS,
-  });
-  if (!res.ok) throw new Error(`Flashscore incidents HTTP ${res.status}`);
-  return parseIncidents(await res.text());
+  // 2026-12-11: was a single fetch; on failure the previous match
+  // state was kept and the poll lost that tick's events. Now 2 attempts
+  // (fetch, then curl), 1s apart. Still Flashscore only.
+  const url = `https://www.flashscore.com/x/feed/df_sui_1_${fsId}?_=${Date.now()}`;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (attempt === 1) {
+        const proc = Bun.spawn(["curl", "-s", "-L", "--max-time", "10", "-A", BROWSER_HEADERS["User-Agent"], "-H", "x-fsign: SW9D1eZo", "-H", "Referer: https://www.flashscore.com/", url], { stdout: "pipe", stderr: "pipe" });
+        const text = await new Response(proc.stdout).text();
+        const code = await proc.exited;
+        if (code !== 0 || !text) throw new Error(`Flashscore incidents curl exit ${code}`);
+        return parseIncidents(text);
+      }
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(10_000),
+        headers: FS_HEADERS,
+      });
+      if (!res.ok) throw new Error(`Flashscore incidents HTTP ${res.status}`);
+      return parseIncidents(await res.text());
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 1_000));
+    }
+  }
+  throw lastErr;
 };
 
 // ---------- diff / messages ----------
@@ -389,10 +419,10 @@ const goalScoreLine = (m, g, idx) => {
 // Already-posted event keys carried on the match state (2026-12-05 fix).
 // Count-growth slicing alone re-posts events when a list shrinks (a
 // dropped incident record) and later regrows: the
-// same yellow was sliced and posted again. diffMatch records every
+// same event was sliced and posted again. diffMatch records every
 // event key it has seen on m._seenEvents, and pollOnce stores m, so the
 // memory survives list shrink/regrow across polls.
-const EVENT_TYPES = ["goals", "reds", "yellows", "missedPens"];
+const EVENT_TYPES = ["goals", "reds", "missedPens"];
 const seenKeysOf = (match, type) => {
   const keys = new Set(match?._seenEvents?.[type] || []);
   for (const e of match?.[type] || []) keys.add(eventKey(e));
@@ -462,28 +492,7 @@ const diffMatch = (prev, m) => {
     }
   }
 
-  // Yellow cards: key-based dedupe, not list length. The yellows list
-  // has no scoreboard total anchoring it, so it can shrink/regrow if an
-  // incident record drops out of the feed; any yellow
-  // whose key was already seen (posted or seeded) never posts again.
-  // A second yellow must post as red only: skip any yellow matching a
-  // red on the current list (same player and minute).
-  const curYellows = m.yellows || [];
-  {
-    const postedNow = new Set();
-    for (const y of curYellows) {
-      const key = eventKey(y);
-      if (prevSeen.yellows.has(key) || postedNow.has(key)) continue;
-      if (isStale(y)) continue;
-      postedNow.add(key);
-      const isSecondYellow = (m.reds || []).some((r) => eventKey(r) === key);
-      if (isSecondYellow) continue;
-      const teamName = y.teamId === m.homeId ? m.home : y.teamId === m.awayId ? m.away : "";
-      msgs.push(`🟨 *Yellow card!* ${teamName}${y.player ? ` - ${y.player}` : ""}${y.minute ? ` (${y.minute})` : ""}\n${scoreLine(m)}`);
-    }
-  }
-
-  // Missed/saved penalties: same key-based dedupe as yellows (also no
+  // Missed/saved penalties: same key-based dedupe as reds (also no
   // scoreboard anchor). Scored penalties already post as goals with
   // the penalty tag, and never appear in missedPens.
   const curMissed = m.missedPens || [];
@@ -538,8 +547,8 @@ const clockMinutes = (m) => {
   return Number.isFinite(n) ? n : null;
 };
 
-// Fill goals/reds/yellows/missedPens for a Flashscore match from its
-// incident feed alone. Yellow and missed-penalty counts have no
+// Fill goals/reds/missedPens for a Flashscore match from its
+// incident feed alone. Missed-penalty counts have no
 // scoreboard total to compare against, so live matches fetch incidents
 // every poll (the feed is small); finished matches keep the previous
 // lists.
@@ -623,10 +632,9 @@ const enrichFlashscoreMatch = async (m, prev) => {
     // First sighting: seed silently so old events never flood on restart.
     // For a match already live, seed every list from Flashscore incidents
     // so the seen-event keys are real from the first poll (an empty seed
-    // made every old yellow look new and spammed groups, 2026-12-05).
+    // made every old red look new and spammed groups, 2026-12-05).
     m.goals = [];
     m.reds = [];
-    m.yellows = [];
     m.missedPens = [];
     let seedIncidents = null;
     if (m.state === "in" && m.fsId) {
@@ -635,7 +643,6 @@ const enrichFlashscoreMatch = async (m, prev) => {
         if (seedIncidents) {
           m.goals = seedIncidents.goals;
           m.reds = seedIncidents.reds;
-          m.yellows = seedIncidents.yellows;
           m.missedPens = seedIncidents.missedPens;
         }
       } catch (err) {
@@ -652,7 +659,6 @@ const enrichFlashscoreMatch = async (m, prev) => {
     // last night's cards look "new" and flood groups the next morning.
     m.goals = prev.goals;
     m.reds = prev.reds;
-    m.yellows = prev.yellows || [];
     m.missedPens = prev.missedPens || [];
     return;
   }
@@ -665,12 +671,10 @@ const enrichFlashscoreMatch = async (m, prev) => {
   if (incidents) {
     m.goals = incidents.goals;
     m.reds = incidents.reds;
-    m.yellows = incidents.yellows;
     m.missedPens = incidents.missedPens;
   } else {
     m.goals = prev.goals;
     m.reds = prev.reds;
-    m.yellows = prev.yellows || [];
     m.missedPens = prev.missedPens || [];
   }
   // No placeholder padding to the scoreboard count: when the scoreboard
@@ -691,7 +695,7 @@ const enrichFlashscoreMatch = async (m, prev) => {
 // if the channel has no matching goal video, nothing is posted.
 const CLIP_FIRST_TRY_MS = 90_000;
 const CLIP_RETRY_MS = 2 * 60_000;
-const CLIP_MAX_TRIES = 24; // first try 90s, then every 2 min: covers ~48 min
+const CLIP_MAX_TRIES = 60; // 2026-12-11: first try 90s, then every 2 min: covers ~2h, was 24 (~48min)
 const CLIP_CHECK_MS = 60_000;
 
 // huntId -> { match, goal, tries, nextTryAt }
@@ -710,7 +714,7 @@ const PENDING_CLIPS_FILE = path.join(
   "data",
   "pending-clips.json",
 );
-const CLIP_HUNT_WINDOW_MS = 70 * 60_000;
+const CLIP_HUNT_WINDOW_MS = 120 * 60_000; // hunts survive restarts for 2h, was 70min
 
 const slimMatch = (m) => ({
   id: m.id,
@@ -821,14 +825,35 @@ const checkClips = async () => {
               const groups = await enabledGroups();
               const buffer = fs.readFileSync(filePath);
               const caption = goalCaption(job.match, job.goal, post, scoreSnapshot);
+              // Shared per-group ledger with unitedNews: a group with both
+              // livescore and unitednews on gets this goal video once,
+              // whichever engine claims the group first.
+              const identity = captionKeyOf(post) || post.key;
               let delivered = 0;
+              let alreadyHad = 0;
+              let inFlight = 0;
               for (const jid of groups) {
-                if (await guardedSend(sock, "liveScores telegram goal", jid, { video: buffer, mimetype: "video/mp4", caption })) delivered += 1;
+                const claim = await claimGoalVideoDelivery(identity, jid, "liveScores");
+                if (!claim.claimed) {
+                  if (claim.inFlight) inFlight += 1; else alreadyHad += 1;
+                  continue;
+                }
+                if (await guardedSend(sock, "liveScores telegram goal", jid, { video: buffer, mimetype: "video/mp4", caption })) {
+                  await completeGoalVideoDelivery(identity, jid);
+                  delivered += 1;
+                } else {
+                  await releaseGoalVideoDelivery(identity, jid, "liveScores");
+                }
               }
-              if (delivered > 0) {
+              if (inFlight > 0) {
+                // unitedNews is mid-delivery to some group; keep the hunt
+                // alive and re-check next try instead of marking the post
+                // seen while that delivery could still fail.
+                console.log(`[liveScores] telegram goal video ${post.key}: ${inFlight} group(s) in flight via unitedNews, will re-check`);
+              } else if (delivered + alreadyHad > 0) {
                 await markTelegramSeen(post, { usedFor: `${job.match.home} vs ${job.match.away}`, captionKey: captionKeyOf(post) });
                 sent = true;
-                console.log(`[liveScores] telegram goal video posted for ${job.match.home} vs ${job.match.away} from ${post.key} to ${delivered}/${groups.length} groups`);
+                console.log(`[liveScores] telegram goal video posted for ${job.match.home} vs ${job.match.away} from ${post.key} to ${delivered}/${groups.length} groups${alreadyHad ? ` (${alreadyHad} already had it via unitedNews)` : ""}`);
               } else {
                 // Every group send failed (e.g. transient 500s right after a
                 // reconnect). Keep the post unseen and the hunt alive so the
@@ -891,11 +916,11 @@ const sweepChannelGoals = async () => {
   if (sweepingChannel || !state.size) return;
   sweepingChannel = true;
   try {
-    const posts = await fetchChannelPosts(ONLY_CHANNEL, { pages: 2 });
+    const posts = await fetchChannelPosts(ONLY_CHANNEL, { pages: 3 });
     const now = Date.now();
     for (const post of posts) {
       if (!post.videoUrl || !post.timeMs) continue;
-      if (now - post.timeMs > 70 * 60_000 || post.timeMs > now + 5 * 60_000) continue;
+      if (now - post.timeMs > CLIP_HUNT_WINDOW_MS || post.timeMs > now + 5 * 60_000) continue;
       const cap = parseGoalCaption(post.text);
       if (!cap || cap.homeScore + cap.awayScore < 1) continue;
       if (await isTelegramSeen(post.key)) continue;
@@ -1198,4 +1223,7 @@ export {
   savePendingClips,
   loadPendingClips,
   pendingClips,
+  // exported for tests
+  CLIP_MAX_TRIES,
+  CLIP_HUNT_WINDOW_MS,
 };

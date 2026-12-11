@@ -24,6 +24,8 @@ import { handleLogoutConfirm } from "../commands/owner/logout.js";
 import { handleRestoreConfirm } from "../commands/owner/restore.js";
 import { startLiveScores } from "../features/liveScores.js";
 import { startFootballNews } from "../features/footballNews.js";
+import { startUnitedNews } from "../features/unitedNews.js";
+import { startBirthdayScheduler } from "../features/birthdayScheduler.js";
 import getGroupEvent from "./groupEvent.js";
 import getCallEvent from "./callEvents.js";
 import groupMetaStore from "../cache/groupMetaStore.js";
@@ -211,6 +213,8 @@ const events = async (sock, startSock, cache) => {
           startLiveScores();
           // Daily 8am football news digest scheduler (starts once)
           startFootballNews();
+          startUnitedNews();
+          startBirthdayScheduler();
         }
       }
 

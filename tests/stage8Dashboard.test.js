@@ -10,9 +10,31 @@
 //   file on disk.
 import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 
-mock.module("../db/client.js", () => ({
-  default: { __mockDbClient: true },
-}));
+mock.module("../db/client.js", () => {
+  // db() stub so that, if this mock ever leaks into another test file in
+  // the same bun test run (Bun shares module registries across test
+  // files), command files that call mdClient.db() at import time still
+  // load instead of failing with "mdClient.db is not a function".
+  const makeCollection = () => ({
+    createIndex: async () => ({}),
+    find: () => ({ toArray: async () => [], sort: () => ({ toArray: async () => [] }) }),
+    findOne: async () => null,
+    insertOne: async () => ({}),
+    updateOne: async () => ({ modifiedCount: 0 }),
+    deleteOne: async () => ({}),
+    countDocuments: async () => 0,
+  });
+  return {
+    default: {
+      __mockDbClient: true,
+      db: () => ({
+        listCollections: () => ({ toArray: async () => [] }),
+        createCollection: async () => ({}),
+        collection: () => makeCollection(),
+      }),
+    },
+  };
+});
 
 import fs from "node:fs/promises";
 import os from "node:os";

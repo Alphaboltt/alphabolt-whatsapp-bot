@@ -20,6 +20,10 @@ const CLUBS = {
       { q: "Who is known as 'King Eric' at Old Trafford?", a: ["eric cantona", "cantona"] },
       { q: "Which centre-back joined United from Leeds in 2002 for a record fee?", a: ["rio ferdinand", "ferdinand"] },
       { q: "What year was Man United founded (as Newton Heath)?", a: ["1878"] },
+      { q: "Who refereed the 2008 Champions League final?", a: ["lubos michel", "michel"], hard: true },
+      { q: "In which year did Manchester United last win the Premier League?", a: ["2013"], hard: true },
+      { q: "Who received the last yellow card in Manchester United vs Ipswich in February 2025?", a: ["ben johnson", "johnson"], hard: true },
+      { q: "Who was sent off for Manchester United against Ipswich in February 2025?", a: ["patrick dorgu", "dorgu"], hard: true },
     ],
   },
   arsenal: {
@@ -40,6 +44,10 @@ const CLUBS = {
       { q: "Which goalkeeper kept goal for Arsenal's 1990-91 title win?", a: ["david seaman", "seaman"] },
       { q: "Which German playmaker joined Arsenal from Real Madrid in 2013?", a: ["mesut ozil", "ozil"] },
       { q: "Which defender was known as 'Mr Arsenal'?", a: ["tony adams", "adams"] },
+      { q: "In which year did Arsenal last win the Premier League before 2026?", a: ["2004"], hard: true },
+      { q: "How many points did Arsenal finish with in 2025-26?", a: ["85", "eighty five"], hard: true },
+      { q: "Who scored Arsenal's goal in the 2026 Champions League final?", a: ["kai havertz", "havertz"], hard: true },
+      { q: "Which Arsenal player missed the decisive fifth penalty in the 2026 Champions League final shootout?", a: ["gabriel", "gabriel magalhaes"], hard: true },
     ],
   },
   chelsea: {
@@ -60,6 +68,9 @@ const CLUBS = {
       { q: "What year was Chelsea founded?", a: ["1905"] },
       { q: "Who scored the only goal in the 2021 Champions League final?", a: ["kai havertz", "havertz"] },
       { q: "Which Nigerian midfielder won the Champions League with Chelsea in 2012?", a: ["john obi mikel", "mikel", "obi mikel"] },
+      { q: "Who was the referee of the 2012 Champions League final?", a: ["pedro proenca", "proenca"], hard: true },
+      { q: "In which year did Chelsea last win the Premier League?", a: ["2017"], hard: true },
+      { q: "Who was the referee of the 2021 Champions League final?", a: ["antonio mateu lahoz", "mateu lahoz", "lahoz"], hard: true },
     ],
   },
   liverpool: {
@@ -80,6 +91,9 @@ const CLUBS = {
       { q: "Which manager won 3 European Cups with Liverpool in the 1970s-80s?", a: ["bob paisley", "paisley"] },
       { q: "Which Spanish striker scored 33 goals in his debut Liverpool season (2007-08)?", a: ["fernando torres", "torres"] },
       { q: "Which goalkeeper joined Liverpool from Roma in 2018?", a: ["alisson becker", "alisson"] },
+      { q: "Who was the referee of the 2019 Champions League final?", a: ["damir skomina", "skomina"], hard: true },
+      { q: "In which year did Liverpool last win the Premier League before 2025?", a: ["2020"], hard: true },
+      { q: "Who won the 2024-25 Premier League?", a: ["liverpool"], hard: true },
     ],
   },
   "manchester city": {
@@ -100,6 +114,9 @@ const CLUBS = {
       { q: "Which goalkeeper joined City from Benfica in 2017?", a: ["ederson"] },
       { q: "With how many points did City win the league in 2017-18?", a: ["100", "one hundred"] },
       { q: "What year was Man City founded (as St Mark's)?", a: ["1880"] },
+      { q: "In which year did Manchester City win their first Champions League?", a: ["2023"], hard: true },
+      { q: "Who scored the winning goal in the 2023 Champions League final?", a: ["rodri"], hard: true },
+      { q: "Who was the referee of the 2023 Champions League final?", a: ["szymon marciniak", "marciniak"], hard: true },
     ],
   },
   "real madrid": {
@@ -120,6 +137,9 @@ const CLUBS = {
       { q: "Which English midfielder joined Madrid from Dortmund in 2023?", a: ["jude bellingham", "bellingham"] },
       { q: "Which Hungarian legend scored 4 goals in the 1960 European Cup final?", a: ["ferenc puskas", "puskas"] },
       { q: "What year was Real Madrid founded?", a: ["1902"] },
+      { q: "Who was the referee of the 2022 Champions League final?", a: ["clement turpin", "turpin"], hard: true },
+      { q: "In which year did Real Madrid win their 15th Champions League?", a: ["2024"], hard: true },
+      { q: "Who scored the winning goal in the 2022 Champions League final?", a: ["vinicius junior", "vinicius", "vini jr"], hard: true },
     ],
   },
   barcelona: {
@@ -140,6 +160,9 @@ const CLUBS = {
       { q: "Which Uruguayan striker joined Barcelona from Liverpool in 2014?", a: ["luis suarez", "suarez"] },
       { q: "What is Barcelona's famous motto?", a: ["mes que un club", "more than a club"] },
       { q: "What year was Barcelona founded?", a: ["1899"] },
+      { q: "Who was the referee of the 2015 Champions League final?", a: ["cuneyt cakir", "cakir"], hard: true },
+      { q: "In which year did Barcelona last win the Champions League?", a: ["2015"], hard: true },
+      { q: "Who scored the opening goal in the 2015 Champions League final?", a: ["ivan rakitic", "rakitic"], hard: true },
     ],
   },
   tottenham: {
@@ -160,6 +183,9 @@ const CLUBS = {
       { q: "Which goalkeeper captained both Spurs and France?", a: ["hugo lloris", "lloris"] },
       { q: "Which English midfielder joined Spurs from Leicester in 2022?", a: ["james maddison", "maddison"] },
       { q: "What year was Tottenham founded?", a: ["1882"] },
+      { q: "In which year did Tottenham win the Europa League?", a: ["2025"], hard: true },
+      { q: "Who scored the winning goal in the 2025 Europa League final?", a: ["brennan johnson", "johnson"], hard: true },
+      { q: "In which year did Tottenham last win a major trophy before 2025?", a: ["2008"], hard: true },
     ],
   },
   newcastle: {
@@ -180,6 +206,9 @@ const CLUBS = {
       { q: "Which Italian midfielder joined Newcastle from AC Milan in 2023?", a: ["sandro tonali", "tonali"] },
       { q: "Which goalkeeper joined Newcastle from Burnley in 2022?", a: ["nick pope", "pope"] },
       { q: "What year was Newcastle founded?", a: ["1892"] },
+      { q: "Who scored Newcastle's opening goal in the 2025 League Cup final?", a: ["dan burn", "burn"], hard: true },
+      { q: "Who scored Newcastle's opening goal in the 2025 League Cup final?", a: ["dan burn", "burn"], hard: true },
+      { q: "Who was the referee of the 2025 League Cup final?", a: ["stuart attwell", "attwell"], hard: true },
     ],
   },
 };

@@ -2,6 +2,7 @@
 // messages (see features/hangman.js). One game per chat, 6 wrong guesses.
 import { t } from "../../../utils/i18n.js";
 import { isActive, startGame, stopGame } from "../../../features/hangman.js";
+import { GAME_START_REFUSAL, denyGameStart } from "../../../utils/gameGate.js";
 
 const handler = async (sock, msg, from, args, msgInfoObj) => {
   const { sendMessageWTyping, lang } = msgInfoObj;
@@ -22,6 +23,10 @@ const handler = async (sock, msg, from, args, msgInfoObj) => {
       },
       { quoted: msg },
     );
+  }
+  // Start a game — owner only (2026-12-11). Letter guesses are unaffected.
+  if (denyGameStart(msgInfoObj)) {
+    return sendMessageWTyping(from, { text: GAME_START_REFUSAL }, { quoted: msg });
   }
   return startGame(sock, from, lang);
 };
